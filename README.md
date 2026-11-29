@@ -4,6 +4,7 @@ IoT term project (2110575 IoT Systems and Digital Solutions, 2026/1).
 
 - **Architecture diagram:** [docs/architecture.html](docs/architecture.html) (open in a browser) · [docs/architecture.md](docs/architecture.md)
 - **Wiring, step by step:** [docs/wiring.md](docs/wiring.md)
+- **Raspberry Pi setup, step by step:** [docs/pi-setup.md](docs/pi-setup.md)
 
 ```
 iot/
@@ -12,7 +13,7 @@ iot/
 │   └── config.h            WiFi, MQTT host, pins, thresholds, optional parts
 ├── gateway/                runs on the Raspberry Pi 5
 │   ├── server/             Express server + dashboard (Node.js)
-│   ├── vision/             camera → YOLO → EasyOCR, BH1750 (Python)
+│   ├── vision/             camera → YOLO (person/car), BH1750 (Python)
 │   ├── mosquitto/          broker config
 │   ├── systemd/            auto-start services
 │   └── data/               created at runtime: garage.db, latest.jpg, snapshots/
@@ -23,7 +24,7 @@ iot/
 
 | # | Feature | How |
 |---|---------|-----|
-| 1 | See the parked car on the dashboard (plate, photo) | `vision.py` reads the plate, the server opens a parking session when the ultrasonic distance settles below `PARKED_CM` and saves a snapshot |
+| 1 | See the parked car on the dashboard (photo + parking session) | `vision.py` detects the car and writes `latest.jpg`; the server opens a parking session when the ultrasonic distance settles below `PARKED_CM` and copies the frame into `snapshots/` |
 | 2 | Garage air quality on the dashboard (humidity, temperature, smoke) | DHT22 + MQ-2 → `garage/sensor/env` → InfluxDB/SQLite → live tiles + history charts |
 | 3 | Anti-theft alert, garage open/close log | every door open/close is logged in กิจกรรมล่าสุด. If **ระบบกันขโมย** is on and the camera sees a person, the dashboard shows a red alert, a snapshot is saved and Gemini analyses the frame |
 | 4 | LEDs that help you park without hitting the wall | runs locally on the ESP32: green > 15 cm, yellow 6–15 cm, blinking red < 6 cm (`config.h`) |
@@ -39,7 +40,7 @@ iot/
 | `garage/sensor/door` | ESP32 → server | `{"state":"open"}` retained | door state (servo position) for the open/close log |
 | `garage/sensor/actuators` | ESP32 → server | `{"door","light"}` retained | actual actuator state |
 | `garage/sensor/status` | ESP32 → server | `online` / `offline` (LWT) | node health on the dashboard |
-| `garage/gateway/vision` | vision.py → server | `{"person":false,"car":true,"plate":"กข 2342","conf":0.82,"fps":6.5}` | image-processing results drive parking log, light, anti-theft alert |
+| `garage/gateway/vision` | vision.py → server | `{"person":false,"car":true,"fps":6.5}` | image-processing results drive parking log, light, anti-theft alert |
 | `garage/gateway/lux` | vision.py → server | `{"lux":35.2}` every 2 s | darkness check for the auto light |
 | `garage/gateway/status` | vision.py → server | `online` / `offline` (LWT) | camera health |
 | `garage/cmd/door` | server → ESP32 | `open` / `close` | servo |
@@ -83,7 +84,7 @@ python3 -m venv .venv --system-site-packages     # system-site-packages lets pic
 .venv/bin/python vision.py --camera 0            # or --camera picam
 ```
 
-The first run downloads `yolo11n.pt` and the EasyOCR Thai/English models (about 100 MB, needs internet).
+The first run downloads `yolo11n.pt` (~6 MB, needs internet).
 
 Auto-start on boot: copy `gateway/systemd/*.service` to `/etc/systemd/system/`, fix the paths/user, then `sudo systemctl enable --now garage-server garage-vision`.
 
@@ -105,9 +106,9 @@ Get a Gemini API key at https://aistudio.google.com/apikey. Without one, alerts 
 | `PARKED_CM` | `.env` | the car counts as parked when it stays closer than this for 3 s. Must be below the empty-garage distance |
 | `SMOKE_THRESHOLD`, `WATER_THRESHOLD`, `TEMP_HIGH_C` | `.env` | dashboard alerts and Gemini analysis. Check your raw MQ-2 value in clean air first |
 | `LUX_DARK`, `LIGHT_TIMEOUT_S` | `.env` | auto ceiling light |
-| `--imgsz`, `--ocr-interval` | `vision.py` | speed vs accuracy on the Pi |
+| `--imgsz`, `--conf` | `vision.py` | speed vs accuracy on the Pi |
 
-If your plates are hard to read, train or download a YOLO licence-plate detector and pass `--plate-model plate.pt`. Without one, OCR runs on the lower part of the car box.
+If detection is slow, lower `--imgsz` (320) or raise `--conf`. If the camera sees the car only at an angle, mount it facing the parking spot.
 
 ## Evaluation (rubric 9)
 
@@ -119,7 +120,7 @@ If your plates are hard to read, train or download a YOLO licence-plate detector
    img002.jpg,1กข 234
    empty01.jpg,
    ```
-3. `python evaluate.py dataset/ --out eval_out/`
+3. `pip install easyocr pillow` (only for the evaluation script), then `python evaluate.py dataset/ --out eval_out/`
 4. Use `eval_out/summary.json` for the numbers slide (detection FPS, end-to-end FPS, car detection rate, plate exact-match accuracy, character accuracy), and `eval_out/success/` + `eval_out/failure/` for the qualitative slide (every failure is labelled with its reason).
 
 The live FPS on the Pi is also shown on the dashboard (กล้อง pill) and drawn on the camera frame.
