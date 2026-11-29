@@ -1,0 +1,121 @@
+# Project context: Smart Garage (โรงจอดรถอัจฉริยะ)
+
+A handoff note for teammates and AI assistants. It covers what this project is, the decisions already made, and what is still open.
+For setup and usage see [README.md](README.md). For hardware see [docs/architecture.html](docs/architecture.html) and [docs/wiring.md](docs/wiring.md).
+
+## Course
+
+- **2110575 IoT Systems and Digital Solutions, 2026/1.** Term project, 25 points. The rubric is `IoT_Project___Metric_2026_1_*.pdf` in this folder.
+- **Deadline:** the slides and the ~5 min video are due on myCourseVille by **9:00 a.m. Dec 2, 2026**.
+- The original plan is in `Screenshot 2026-11-29 115836.png`: the features, the 3D model sketch and the dashboard mockup.
+
+## Features
+
+1. See the parked car on the dashboard: plate and photo
+2. Air quality in the garage on the dashboard: temperature, humidity, smoke
+3. Anti-theft alert, plus a log of every time the garage door opens or closes
+4. Parking LEDs that help you avoid hitting the wall (green / yellow / red)
+5. Open/close the door from the dashboard
+6. Ceiling light turns on automatically when a person or car enters and the garage is dark
+
+## Hardware: which part goes on which board
+
+**ESP32 DevKit (sensor node)**, firmware in `sensor-node/`, pins in `config.h`
+
+| Part | Type | Pin |
+|---|---|---|
+| HC-SR04 ultrasonic | sensor | TRIG GPIO5, ECHO GPIO18 (1k/2k divider) |
+| DHT22 | sensor | GPIO4 (10k pull-up) |
+| MQ-2 (analog) | sensor | GPIO34 (10k/20k divider) |
+| Water level | sensor | GPIO35 |
+| WS2812B × 3 | actuator | GPIO13 (330 Ω) |
+| SG90 servo (door) | actuator | GPIO14 |
+| Relay → ceiling light | actuator | GPIO26 (active-LOW) |
+
+**Raspberry Pi 5 (gateway)**
+
+| Part | Type | Connection |
+|---|---|---|
+| BH1750 light sensor | sensor (I2C, 0x23) | SDA pin 3, SCL pin 5, 3V3 pin 1, GND pin 6 |
+| USB webcam or Pi Camera | sensor | USB / CSI |
+
+Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 1 × 20 kΩ, plus one 470–1000 µF capacitor at the LEDs.
+
+## Software on the Pi
+
+- **Mosquitto**: MQTT broker on port 1883.
+- **`gateway/vision/vision.py`**: camera → YOLO (yolo11n, person/car) → EasyOCR plate reading (Thai + English, in `plate.py`). It also reads the BH1750 and writes `gateway/data/latest.jpg` for the dashboard.
+- **`gateway/server/`**: Express (Node 20+), the main server. It runs the automation rules (`src/logic.js`), the live dashboard (`public/`, Server-Sent Events), SQLite (events, parking sessions, settings), InfluxDB 2.x (sensor time series, `src/tsdb.js`, falls back to SQLite if not configured) and Gemini (`src/gemini.js`, Thai anomaly analysis with the snapshot).
+- **`gateway/vision/evaluate.py`**: offline FPS and accuracy test, with success/failure images for the evaluation part of the rubric.
+
+## MQTT topics
+
+| Topic | From → to | Purpose |
+|---|---|---|
+| `garage/sensor/env` | ESP32 → server | temp, hum, smoke, water every 5 s |
+| `garage/sensor/distance` | ESP32 → server | `{cm, zone}`: parked/empty detection |
+| `garage/sensor/door` | ESP32 → server | door state = **servo position** (there is no door sensor) |
+| `garage/sensor/actuators` | ESP32 → server | `{door, light}` |
+| `garage/sensor/status` | ESP32 → server | online/offline (LWT) |
+| `garage/gateway/vision` | vision.py → server | `{person, car, plate, conf, fps}` |
+| `garage/gateway/lux` | vision.py → server | BH1750 lux |
+| `garage/gateway/status` | vision.py → server | online/offline (LWT) |
+| `garage/cmd/door` | server → ESP32 | open / close |
+| `garage/cmd/light` | server → ESP32 | on / off |
+
+## Decisions already made
+
+- **Removed the reed switch and the buzzer** at the user's request. As a result:
+  - The door state is the servo's commanded position, so a forced door can't be detected.
+  - Anti-theft is **camera-based**: when the system is armed and YOLO sees a person, the dashboard shows a red "ขโมยเข้า" banner (acknowledged with "รับทราบ"), a snapshot is saved and Gemini analyses it.
+  - There is no physical alarm and no offline smoke alarm.
+- **Removed the exhaust fan** (crossed out in the original plan).
+- **Added InfluxDB** because rubric item 12 asks for a *time-series* DB. SQLite is kept for events and sessions.
+- **The parking LEDs run locally on the ESP32** so they react instantly even when offline. The server decides parked/empty from the distance (under `PARKED_CM` for 3 s).
+- **Plate reading:** no dedicated plate model by default; OCR runs on the lower 60% of the car box. Passing `--plate-model` with a YOLO plate detector improves accuracy.
+- **Gemini model** comes from `GEMINI_MODEL` in `.env` (default `gemini-2.5-flash`). Without a key, alerts still work with template messages.
+- **The dashboard UI is in Thai**, to match the mockup.
+
+## Rubric coverage
+
+| # | Requirement | Covered by |
+|---|---|---|
+| 1 | ≥ 5 sensor types | ultrasonic, DHT22, MQ-2, water level, BH1750, camera (6) |
+| 2 | ≥ 1 I2C | BH1750 on the Pi |
+| 3 / 4 | ≥ 2 sensors on the sensor node / ≥ 2 on the gateway | 4 on the ESP32 / BH1750 + camera on the Pi |
+| 5 | ≥ 1 actuator (motor, pump) | SG90 servo (motor), relay, LEDs |
+| 6–7 | camera, CV/OCR, AI service | YOLO + EasyOCR, Gemini |
+| 8 | image output changes system behaviour | plate → parking log, person → ceiling light and intrusion alert |
+| 9 | quantitative + qualitative evaluation | `evaluate.py` (needs a labelled photo set) |
+| 10 | MQTT, ≥ 3 topics with explained purposes | 10 topics, table above |
+| 11 | on-prem server | Express on the Pi |
+| 12 | time-series DB | InfluxDB |
+| 13 | dashboard with real-time + history | SSE live tiles + history charts (1 h / 6 h / 24 h) |
+| 14–15 | slides, video | **not done** |
+
+## Status
+
+**Tested on a laptop with the simulator** (`npm run simulate` plus `MQTT_EMBEDDED=true`): parking with the plate, the auto light, door commands, smoke alerts, the camera intrusion alert and acknowledging it, the history charts, and the InfluxDB write/query path (against a mocked database).
+
+**Not tested yet:**
+- The ESP32 firmware hasn't been compiled. Libraries: PubSubClient, ArduinoJson v7, DHT sensor library, Adafruit NeoPixel, ESP32Servo.
+- `vision.py` and `evaluate.py` haven't run on real hardware, because PyTorch isn't installed on the dev laptop. Only the plate-text parsing was unit-tested.
+- Nothing has been tested on the Pi yet.
+
+## Open items
+
+- [ ] **Push to GitHub:** `origin` = https://github.com/Chatchaphon-3/iot_one_billion_project.git. One local commit on `main`, not pushed yet.
+  - Waiting on `gh auth login` + `gh auth setup-git`, and the account `Peerav` needs collaborator access to the repo.
+  - The repo has `http.sslBackend=schannel` set locally, because the network's SSL inspection breaks git's default certificate list.
+- [ ] Confirm the SG90 servo and relay are bought. The diagram still marks them "optional / not available yet", and the servo is the "motor" for rubric item 5.
+- [ ] Wire and test each part following `docs/wiring.md`. Tune `PARKED_CM`, `SMOKE_THRESHOLD`, `LUX_DARK`, `YELLOW_CM` and `RED_CM` on the real model.
+- [ ] Install InfluxDB on the Pi, get a Gemini API key, and fill in `gateway/server/.env`.
+- [ ] Collect 30–50 labelled photos → run `evaluate.py` → put the results on the evaluation slides.
+- [ ] Slides: objectives + 2–3 SDGs, architecture, inputs/outputs, strengths and limitations, comparison with commercial products.
+- [ ] Record the ~5 min video.
+
+## Conventions
+
+- Keep pins identical in `sensor-node/config.h`, `docs/wiring.md` and `docs/architecture.*`.
+- Keep topic names identical in `gateway/server/src/config.js` (`TOPICS`), the firmware, `vision.py` and the README.
+- Never commit `.env`, real WiFi passwords in `config.h`, `gateway/data/`, or model weights (`*.pt`). `.gitignore` already excludes these except `config.h`.
