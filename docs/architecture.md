@@ -1,10 +1,10 @@
 # Smart Garage · โรงจอดรถอัจฉริยะ: Architecture
 
-Which sensor or actuator is wired to which board (ESP32 sensor node vs Raspberry Pi 5 gateway), and how data flows between them. The full visual version is [`architecture.html`](architecture.html).
+Which sensor or actuator is wired to which board (ESP32-S3 sensor node vs Raspberry Pi 5 gateway), and how data flows between them. The full visual version is [`architecture.html`](architecture.html).
 
 ```mermaid
 flowchart LR
-  %% ---------- ESP32 sensor node ----------
+  %% ---------- ESP32-S3 sensor node ----------
   subgraph SENS["Sensors on ESP32 (input)"]
     direction TB
     US(["HC-SR04 ultrasonic<br/>distance car → wall"])
@@ -20,17 +20,17 @@ flowchart LR
     RELAY[/"Relay → ceiling light<br/>OPTIONAL · not available yet"/]
   end
 
-  subgraph ESP["ESP32 DevKit · Sensor node (Arduino C++, WiFi, MQTT client)"]
-    ESPMCU["ESP32<br/>local logic: distance → LED colour<br/>(works without the network)"]
+  subgraph ESP["ESP32-S3 N16R8 · Sensor node (DevKitC-1, Arduino C++, WiFi, MQTT client)"]
+    ESPMCU["ESP32-S3<br/>local logic: distance → LED colour<br/>(works without the network)"]
   end
 
-  US -- "TRIG GPIO32 · ECHO GPIO33 (5V→3.3V divider)" --- ESPMCU
-  DHT -- "GPIO25" --- ESPMCU
-  MQ2 -- "GPIO34 (ADC1)" --- ESPMCU
-  WL -- "GPIO35 (ADC1)" --- ESPMCU
-  ESPMCU -- "GPIO13 data" --- LED
-  ESPMCU -. "GPIO14" .- SERVO
-  ESPMCU -. "GPIO26" .- RELAY
+  US -- "TRIG GPIO6 · ECHO GPIO7 (5V→3.3V divider)" --- ESPMCU
+  DHT -- "GPIO15" --- ESPMCU
+  MQ2 -- "GPIO4 (ADC1)" --- ESPMCU
+  WL -- "GPIO5 (ADC1)" --- ESPMCU
+  ESPMCU -- "GPIO16 data" --- LED
+  ESPMCU -. "GPIO17" .- SERVO
+  ESPMCU -. "GPIO18" .- RELAY
 
   %% ---------- Raspberry Pi 5 gateway ----------
   subgraph PI["Raspberry Pi 5 · Gateway node"]
@@ -82,22 +82,22 @@ flowchart LR
   class GEM,WEB cloud
 ```
 
-Legend: rounded teal nodes = sensors, orange parallelograms = actuators, dashed orange = optional (servo and relay hardware not available yet). Thick arrows = MQTT uplink, dotted arrows = MQTT commands to the ESP32. There is no door sensor: `garage/sensor/door` reports the servo's commanded position. All ESP32 signal pins are on the EN / VP / VN side of the DevKit. GPIO27 is spare.
+Legend: rounded teal nodes = sensors, orange parallelograms = actuators, dashed orange = optional (servo and relay hardware not available yet). Thick arrows = MQTT uplink, dotted arrows = MQTT commands to the ESP32. There is no door sensor: `garage/sensor/door` reports the servo's commanded position. All ESP32-S3 signal and power pins (3V3, 5V, GND) are on the left header J1, so one breadboard row is enough. GPIO8–14 are spare.
 
 ## Wiring table · ตารางการต่อสาย
 
-All ESP32 signal pins are on the EN / VP / VN side of the DevKit, so one breadboard row is enough. Step-by-step build guide with resistors, dividers and a test for each part: [wiring.md](wiring.md)
+All ESP32-S3 signal and power pins (3V3, 5V, GND) are on the left header J1, so one breadboard row is enough. Step-by-step build guide with resistors, dividers and a test for each part: [wiring.md](wiring.md)
 
 | Component | Board | Pin | Type | Status |
 |---|---|---|---|---|
-| HC-SR04 ultrasonic: TRIG | ESP32 sensor node | `GPIO32` | Sensor | Core · available |
-| HC-SR04 ultrasonic: ECHO (via 5V→3.3V divider) | ESP32 sensor node | `GPIO33` | Sensor | Core · available |
-| DHT22 temp & humidity (digital) | ESP32 sensor node | `GPIO25` | Sensor | Core · available |
-| MQ-2 smoke / gas, AO (divider if module on 5V) | ESP32 sensor node | `GPIO34` (ADC1) | Sensor | Core · available |
-| Water level sensor (analog) | ESP32 sensor node | `GPIO35` (ADC1) | Sensor | Core · available |
-| WS2812B RGB LED ×3 (parking aid) | ESP32 sensor node | `GPIO13` (data) | Actuator | Core · available |
-| SG90 micro servo (garage door) | ESP32 sensor node | `GPIO14` | Actuator | Optional · not available yet |
-| Relay → ceiling light | ESP32 sensor node | `GPIO26` | Actuator | Optional · not available yet |
+| HC-SR04 ultrasonic: TRIG | ESP32-S3 sensor node | `GPIO6` | Sensor | Core · available |
+| HC-SR04 ultrasonic: ECHO (via 5V→3.3V divider) | ESP32-S3 sensor node | `GPIO7` | Sensor | Core · available |
+| DHT22 temp & humidity (digital) | ESP32-S3 sensor node | `GPIO15` | Sensor | Core · available |
+| MQ-2 smoke / gas, AO (divider if module on 5V) | ESP32-S3 sensor node | `GPIO4` (ADC1_CH3) | Sensor | Core · available |
+| Water level sensor (analog) | ESP32-S3 sensor node | `GPIO5` (ADC1_CH4) | Sensor | Core · available |
+| WS2812B RGB LED ×3 (parking aid) | ESP32-S3 sensor node | `GPIO16` (data) | Actuator | Core · available |
+| SG90 micro servo (garage door) | ESP32-S3 sensor node | `GPIO17` | Actuator | Optional · not available yet |
+| Relay → ceiling light | ESP32-S3 sensor node | `GPIO18` | Actuator | Optional · not available yet |
 | BH1750 light sensor (I2C 0x23) | Raspberry Pi 5 gateway | SDA `GPIO2` (pin 3), SCL `GPIO3` (pin 5), 3.3V pin 1, GND pin 6 | Sensor | Core · available |
 | USB webcam / Pi Camera | Raspberry Pi 5 gateway | USB port / CSI connector | Sensor (camera) | Core · available |
 

@@ -166,13 +166,13 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
 <main>
 <header>
   <h1>Smart Garage <span class="th">· โรงจอดรถอัจฉริยะ</span></h1>
-  <p>IoT architecture: which sensor or actuator is wired to which board (ESP32 sensor node vs Raspberry Pi 5 gateway), and how data moves between them over MQTT.</p>
+  <p>IoT architecture: which sensor or actuator is wired to which board (ESP32-S3 sensor node vs Raspberry Pi 5 gateway), and how data moves between them over MQTT.</p>
 </header>
 
 <div class="diagram-wrap">
 <svg viewBox="0 0 1600 760" role="img" aria-labelledby="dg-title dg-desc" xmlns="http://www.w3.org/2000/svg">
   <title id="dg-title">Smart Garage architecture diagram</title>
-  <desc id="dg-desc">Left: ESP32 sensor node with HC-SR04, DHT22, MQ-2 and water level sensors, and WS2812B LEDs, SG90 servo and relay actuators, each with its GPIO pin. Door state comes from the servo position. Middle: MQTT uplink and command topics. Right: Raspberry Pi 5 gateway running Mosquitto, vision.py, Express.js, InfluxDB and SQLite, with the BH1750 and camera attached, Gemini API in the cloud and the dashboard browser.</desc>
+  <desc id="dg-desc">Left: ESP32-S3 N16R8 sensor node with HC-SR04, DHT22, MQ-2 and water level sensors, and WS2812B LEDs, SG90 servo and relay actuators, each with its GPIO pin. Door state comes from the servo position. Middle: MQTT uplink and command topics. Right: Raspberry Pi 5 gateway running Mosquitto, vision.py, Express.js, InfluxDB and SQLite, with the BH1750 and camera attached, Gemini API in the cloud and the dashboard browser.</desc>
   <defs>
     <marker id="ah-up" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="mk-up" d="M0,0 L8,4 L0,8 z"/></marker>
     <marker id="ah-cmd" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="mk-cmd" d="M0,0 L8,4 L0,8 z"/></marker>
@@ -254,21 +254,21 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
   <text class="t-lbl" x="28" y="626">No door sensor · ไม่มีเซนเซอร์ประตู</text>
   <text class="t-small" x="28" y="644"><tspan class="mono" style="font-size:10px">garage/sensor/door</tspan> reports</text>
   <text class="t-small" x="28" y="659">the servo&#8217;s commanded position.</text>
-  <text class="t-small" x="28" y="684">Spare: GPIO27 (EN / VP / VN side)</text>
+  <text class="t-small" x="28" y="684">Spare: GPIO8–14 (left header J1)</text>
 
   <!-- GPIO pills on the wires -->
   <g class="mono">
-    <rect class="pill-s" x="254" y="58" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="71" text-anchor="middle">GPIO32 · TRIG</text>
-    <rect class="pill-s" x="254" y="80" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="93" text-anchor="middle">GPIO33 · ECHO</text>
-    <rect class="pill-s" x="254" y="139" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="152" text-anchor="middle">GPIO25</text>
-    <rect class="pill-s" x="254" y="209" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="222" text-anchor="middle">GPIO34 · ADC1</text>
-    <rect class="pill-s" x="254" y="279" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="292" text-anchor="middle">GPIO35 · ADC1</text>
-    <rect class="pill-a" x="254" y="393" width="96" height="18" rx="9"/><text class="mono pill-ta" x="302" y="406" text-anchor="middle">GPIO13 · DIN</text>
-    <rect class="pill-a" x="254" y="463" width="96" height="18" rx="9"/><text class="mono pill-ta" x="302" y="476" text-anchor="middle">GPIO14 · PWM</text>
-    <rect class="pill-a" x="254" y="533" width="96" height="18" rx="9"/><text class="mono pill-ta" x="302" y="546" text-anchor="middle">GPIO26</text>
+    <rect class="pill-s" x="254" y="58" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="71" text-anchor="middle">GPIO6 · TRIG</text>
+    <rect class="pill-s" x="254" y="80" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="93" text-anchor="middle">GPIO7 · ECHO</text>
+    <rect class="pill-s" x="254" y="139" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="152" text-anchor="middle">GPIO15</text>
+    <rect class="pill-s" x="254" y="209" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="222" text-anchor="middle">GPIO4 · ADC1</text>
+    <rect class="pill-s" x="254" y="279" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="292" text-anchor="middle">GPIO5 · ADC1</text>
+    <rect class="pill-a" x="254" y="393" width="96" height="18" rx="9"/><text class="mono pill-ta" x="302" y="406" text-anchor="middle">GPIO16 · DIN</text>
+    <rect class="pill-a" x="254" y="463" width="96" height="18" rx="9"/><text class="mono pill-ta" x="302" y="476" text-anchor="middle">GPIO17 · PWM</text>
+    <rect class="pill-a" x="254" y="533" width="96" height="18" rx="9"/><text class="mono pill-ta" x="302" y="546" text-anchor="middle">GPIO18</text>
   </g>
 
-  <!-- ===================== ESP32 board ===================== -->
+  <!-- ===================== ESP32-S3 board ===================== -->
   <rect class="board" x="366" y="20" width="230" height="720" rx="14"/>
   <g>
     <rect class="term" x="361" y="62" width="10" height="10" rx="2"/>
@@ -280,9 +280,9 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
     <rect class="term" x="361" y="467" width="10" height="10" rx="2"/>
     <rect class="term" x="361" y="537" width="10" height="10" rx="2"/>
   </g>
-  <text class="h-board" x="388" y="50">ESP32 DevKit</text>
+  <text class="h-board" x="388" y="50">ESP32-S3 N16R8</text>
   <text class="h-sub" x="388" y="70">Sensor node · โหนดเซนเซอร์</text>
-  <text class="t-small" x="388" y="88">Arduino C++ · WiFi · MQTT client</text>
+  <text class="t-small" x="388" y="88">DevKitC-1 · Arduino C++ · WiFi · MQTT</text>
 
   <rect class="svc" x="388" y="108" width="190" height="270" rx="8"/>
   <text class="t-title" x="400" y="130">MQTT client</text>
@@ -308,10 +308,10 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
   <text class="t-small" x="400" y="534">works without the network</text>
 
   <rect class="svc" x="388" y="566" width="190" height="112" rx="8"/>
-  <text class="t-lbl" x="400" y="588">3.3 V logic</text>
+  <text class="t-lbl" x="400" y="588">3.3 V logic (not 5 V tolerant)</text>
   <text class="t-small" x="400" y="606">5 V signals (ECHO, MQ-2 AO)</text>
   <text class="t-small" x="400" y="622">go through a divider.</text>
-  <text class="t-small" x="400" y="642">ADC1 pins (GPIO34/35) keep</text>
+  <text class="t-small" x="400" y="642">ADC1 pins (GPIO4/5) keep</text>
   <text class="t-small" x="400" y="658">working while WiFi is on.</text>
 
   <!-- ===================== MQTT channel ===================== -->
@@ -487,19 +487,19 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
 </div>
 
 <h2>Wiring table · ตารางการต่อสาย</h2>
-<p class="legend-note" style="margin:-4px 0 12px">All ESP32 signal pins are on the EN / VP / VN side of the DevKit, so one breadboard row is enough. Step-by-step build guide with resistors, dividers and a test for each part: <a href="wiring.md">wiring.md</a></p>
+<p class="legend-note" style="margin:-4px 0 12px">All ESP32-S3 signal and power pins (3V3, 5V, GND) are on the left header J1, so one breadboard row is enough. Step-by-step build guide with resistors, dividers and a test for each part: <a href="wiring.md">wiring.md</a></p>
 <div class="table-wrap">
 <table>
   <thead><tr><th>Component</th><th>Board</th><th>Pin</th><th>Type</th><th>Status</th></tr></thead>
   <tbody>
-    <tr><td>HC-SR04 ultrasonic: TRIG</td><td>ESP32 sensor node</td><td class="pin">GPIO32</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
-    <tr><td>HC-SR04 ultrasonic: ECHO (via 5V→3.3V divider)</td><td>ESP32 sensor node</td><td class="pin">GPIO33</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
-    <tr><td>DHT22 temp &amp; humidity (digital)</td><td>ESP32 sensor node</td><td class="pin">GPIO25</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
-    <tr><td>MQ-2 smoke / gas, AO (divider if module on 5V)</td><td>ESP32 sensor node</td><td class="pin">GPIO34 (ADC1)</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
-    <tr><td>Water level sensor (analog)</td><td>ESP32 sensor node</td><td class="pin">GPIO35 (ADC1)</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
-    <tr><td>WS2812B RGB LED ×3 (parking aid)</td><td>ESP32 sensor node</td><td class="pin">GPIO13 (data)</td><td><span class="chip a">Actuator</span></td><td><span class="chip ok">Core · available</span></td></tr>
-    <tr><td>SG90 micro servo (garage door)</td><td>ESP32 sensor node</td><td class="pin">GPIO14</td><td><span class="chip a">Actuator</span></td><td><span class="chip no">Optional · not available yet</span></td></tr>
-    <tr><td>Relay → ceiling light</td><td>ESP32 sensor node</td><td class="pin">GPIO26</td><td><span class="chip a">Actuator</span></td><td><span class="chip no">Optional · not available yet</span></td></tr>
+    <tr><td>HC-SR04 ultrasonic: TRIG</td><td>ESP32-S3 sensor node</td><td class="pin">GPIO6</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
+    <tr><td>HC-SR04 ultrasonic: ECHO (via 5V→3.3V divider)</td><td>ESP32-S3 sensor node</td><td class="pin">GPIO7</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
+    <tr><td>DHT22 temp &amp; humidity (digital)</td><td>ESP32-S3 sensor node</td><td class="pin">GPIO15</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
+    <tr><td>MQ-2 smoke / gas, AO (divider if module on 5V)</td><td>ESP32-S3 sensor node</td><td class="pin">GPIO4 (ADC1_CH3)</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
+    <tr><td>Water level sensor (analog)</td><td>ESP32-S3 sensor node</td><td class="pin">GPIO5 (ADC1_CH4)</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
+    <tr><td>WS2812B RGB LED ×3 (parking aid)</td><td>ESP32-S3 sensor node</td><td class="pin">GPIO16 (data)</td><td><span class="chip a">Actuator</span></td><td><span class="chip ok">Core · available</span></td></tr>
+    <tr><td>SG90 micro servo (garage door)</td><td>ESP32-S3 sensor node</td><td class="pin">GPIO17</td><td><span class="chip a">Actuator</span></td><td><span class="chip no">Optional · not available yet</span></td></tr>
+    <tr><td>Relay → ceiling light</td><td>ESP32-S3 sensor node</td><td class="pin">GPIO18</td><td><span class="chip a">Actuator</span></td><td><span class="chip no">Optional · not available yet</span></td></tr>
     <tr><td>BH1750 light sensor (I2C 0x23)</td><td>Raspberry Pi 5 gateway</td><td class="pin">SDA GPIO2 (pin 3), SCL GPIO3 (pin 5), 3.3V pin 1, GND pin 6</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
     <tr><td>USB webcam / Pi Camera</td><td>Raspberry Pi 5 gateway</td><td class="pin">USB port / CSI connector</td><td><span class="chip s">Sensor (camera)</span></td><td><span class="chip ok">Core · available</span></td></tr>
   </tbody>
