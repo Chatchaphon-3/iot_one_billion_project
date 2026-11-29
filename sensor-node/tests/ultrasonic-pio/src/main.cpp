@@ -3,22 +3,33 @@
 // Ultrasonic (HC-SR04) bench test for the Smart Garage sensor node.
 // No WiFi, no libraries. Open Serial Monitor at 115200 baud.
 //
-// Board: ESP32-S3 (Tools -> Board -> "ESP32S3 Dev Module").
-// Same pins as sensor-node/config.h (ESP32-S3 N16R8 pin map).
+// The pins depend on the board you build for (see platformio.ini):
 //
-// Wiring:
-//   HC-SR04 VCC  -> 5V (VIN)
+// Classic ESP32 DevKit V1, using only the D2/D4 side (3V3, GND, D15, D2, D4, RX2, TX2, D5, D18, D19, ...):
+//   HC-SR04 TRIG -> D18
+//   HC-SR04 ECHO -> D19 (see the power note below)
 //   HC-SR04 GND  -> GND
-//   HC-SR04 TRIG -> GPIO6
-//   HC-SR04 ECHO -> 1k -> GPIO7, and GPIO7 -> 2k -> GND
-//                   (the divider drops the 5 V echo to ~3.3 V; never connect ECHO straight to the ESP32)
-//                   Only one resistor? Put 1k-10k in series: ECHO -> resistor -> GPIO7.
-//                   HC-SR04P (3.3 V version): VCC on 3V3, ECHO straight to GPIO7, no resistor.
+//   HC-SR04 VCC  -> 3V3 on this side, or VIN (5 V) on the other side if you can reach it
+//
+// ESP32-S3 N16R8 (same pins as sensor-node/config.h):
+//   HC-SR04 TRIG -> GPIO6, ECHO -> GPIO7
+//
+// Power note (both boards):
+//   VCC on 5 V  -> ECHO -> 1k -> pin, and pin -> 2k -> GND (the divider drops the 5 V echo to ~3.3 V)
+//   VCC on 3V3  -> ECHO -> 1k -> pin, no 2k (a divider would drop the 3.3 V echo too low to read)
+//   A normal HC-SR04 often stays silent on 3V3; the HC-SR04P / RCWL-1601 works there.
 //
 // Each line shows: raw readings, the median used by the real firmware, and the LED zone.
 
+#if CONFIG_IDF_TARGET_ESP32S3
 const int PIN_TRIG = 6;
 const int PIN_ECHO = 7;
+const char *BOARD = "ESP32-S3";
+#else
+const int PIN_TRIG = 18;
+const int PIN_ECHO = 19;
+const char *BOARD = "ESP32 DevKit V1";
+#endif
 
 // Same thresholds as config.h (toy-car scale)
 const float YELLOW_CM = 15;
@@ -46,7 +57,7 @@ void setup() {
   pinMode(PIN_ECHO, INPUT);
   delay(500);
   Serial.println();
-  Serial.println("=== HC-SR04 test (ESP32-S3): TRIG=GPIO6, ECHO=GPIO7 ===");
+  Serial.printf("=== HC-SR04 test (%s): TRIG=GPIO%d, ECHO=GPIO%d ===\n", BOARD, PIN_TRIG, PIN_ECHO);
   Serial.println("Move your hand toward the sensor. Expect the cm value to drop smoothly.");
 }
 
@@ -64,8 +75,9 @@ void loop() {
     noEchoCount++;
     Serial.printf("raw: --  --  --   -> no echo (%d in a row)\n", noEchoCount);
     if (noEchoCount == 10) {
-      Serial.println("  ! No echo for 10 readings. Check: VCC on 5V (not 3V3), GND shared,");
-      Serial.println("    TRIG on GPIO6, ECHO divider into GPIO7, nothing within ~2 cm of the sensor.");
+      Serial.println("  ! No echo for 10 readings. Check: VCC powered (a normal HC-SR04 needs 5V), GND shared,");
+      Serial.printf("    TRIG on GPIO%d, ECHO into GPIO%d (no 2k when VCC is 3V3), nothing within ~2 cm.\n",
+                    PIN_TRIG, PIN_ECHO);
     }
   } else {
     noEchoCount = 0;

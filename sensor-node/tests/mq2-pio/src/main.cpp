@@ -1,75 +1,84 @@
 #include <Arduino.h>
 
-// Ultrasonic (HC-SR04) bench test for the Smart Garage sensor node.
+// MQ-2 smoke / gas bench test for the Smart Garage sensor node.
 // No WiFi, no libraries. Open Serial Monitor at 115200 baud.
 //
-// Board: ESP32-S3 (Tools -> Board -> "ESP32S3 Dev Module").
-// Same pins as sensor-node/config.h (ESP32-S3 N16R8 pin map).
+// The pin depends on the board you build for:
+//   ESP32-S3 N16R8 (same pin as sensor-node/config.h):  AO -> GPIO4  (ADC1_CH3)
+//   Classic ESP32 DevKit V1:                            AO -> GPIO34 (ADC1_CH6, the "D34" pin)
 //
-// Wiring:
-//   HC-SR04 VCC  -> 5V (VIN)
-//   HC-SR04 GND  -> GND
-//   HC-SR04 TRIG -> GPIO6
-//   HC-SR04 ECHO -> 1k -> GPIO7, and GPIO7 -> 2k -> GND
-//                   (the divider drops the 5 V echo to ~3.3 V; never connect ECHO straight to the ESP32)
-//                   Only one resistor? Put 1k-10k in series: ECHO -> resistor -> GPIO7.
-//                   HC-SR04P (3.3 V version): VCC on 3V3, ECHO straight to GPIO7, no resistor.
+// Wiring (MQ-2 module with 4 pins: VCC, GND, DO, AO):
+//   MQ-2 VCC -> 5V          (the heater needs 5 V; its red power LED must be on)
+//   MQ-2 GND -> GND
+//   MQ-2 AO  -> 10k -> GPIO, and GPIO -> 20k -> GND   (two 10k in series also work for the 20k)
+//               (AO can reach 5 V; the divider keeps the pin at or below 3.3 V)
+//   MQ-2 DO  -> not connected
 //
-// Each line shows: raw readings, the median used by the real firmware, and the LED zone.
+//   VCC on 3V3 instead: the LED lights but the heater is too weak to sense gas properly.
+//   Use it only to check the wiring; AO then needs no divider (set DIVIDER_FITTED to false).
+//
+// The heater needs 1-2 minutes to warm up before readings settle.
 
-const int PIN_TRIG = 15;
-const int PIN_ECHO = 16;
+#if CONFIG_IDF_TARGET_ESP32S3
+const int PIN_MQ2 = 4;
+const char *BOARD = "ESP32-S3";
+#else
+const int PIN_MQ2 = 34;
+const char *BOARD = "ESP32 DevKit V1";
+#endif
 
-// Same thresholds as config.h (toy-car scale)
-const float YELLOW_CM = 15;
-const float RED_CM = 6;
+const bool DIVIDER_FITTED = true;      // 10k/20k divider on AO -> pin sees 2/3 of AO
+const int SMOKE_THRESHOLD = 1000;      // the server uses SMOKE_THRESHOLD from .env (default 1800); keep them the same
+const int RISE_ALERT = 200;            // this much above the clean-air baseline counts as "gas nearby"
+const unsigned long WARMUP_MS = 120000;
 
-const float NO_ECHO = 999;
+int baseline = -1;
 
-float readOnce() {
-  digitalWrite(PIN_TRIG, LOW);
-  delayMicroseconds(2);
-  digitalWrite(PIN_TRIG, HIGH);
-  delayMicroseconds(10);
-  digitalWrite(PIN_TRIG, LOW);
-  unsigned long us = pulseIn(PIN_ECHO, HIGH, 25000);  // ~4 m max, 0 = no echo
-  return us == 0 ? NO_ECHO : us * 0.0343f / 2;
-}
-
-float median3(float a, float b, float c) {
-  return max(min(a, b), min(max(a, b), c));
+int readAveraged() {
+  long sum = 0;
+  for (int i = 0; i < 16; i++) {       // average 16 samples to smooth ADC noise
+    sum += analogRead(PIN_MQ2);
+    delay(2);
+  }
+  return sum / 16;
 }
 
 void setup() {
   Serial.begin(115200);
-  pinMode(PIN_TRIG, OUTPUT);
-  pinMode(PIN_ECHO, INPUT);
+  analogReadResolution(12);            // 0..4095, same as the firmware
   delay(500);
   Serial.println();
-  Serial.println("=== HC-SR04 test (ESP32-S3): TRIG=GPIO6, ECHO=GPIO7 ===");
-  Serial.println("Move your hand toward the sensor. Expect the cm value to drop smoothly.");
+  Serial.printf("=== MQ-2 test (%s): AO -> GPIO%d ===\n", BOARD, PIN_MQ2);
+  Serial.println("Warming up the heater for 2 minutes. Readings are shown but not trusted yet.");
 }
 
-int noEchoCount = 0;
-
 void loop() {
-  float a = readOnce(); delay(5);
-  float b = readOnce(); delay(5);
-  float c = readOnce();
-  float cm = median3(a, b, c);
+  int raw = readAveraged();
+  int pinMv = analogReadMilliVolts(PIN_MQ2);
+  float aoVolts = pinMv * (DIVIDER_FITTED ? 1.5f : 1.0f) / 1000.0f;
+  unsigned long up = millis();
+  bool warm = up >= WARMUP_MS;
 
-  const char *zone = cm <= RED_CM ? "RED   (stop!)" : cm <= YELLOW_CM ? "YELLOW (close)" : "GREEN";
-
-  if (cm >= NO_ECHO) {
-    noEchoCount++;
-    Serial.printf("raw: --  --  --   -> no echo (%d in a row)\n", noEchoCount);
-    if (noEchoCount == 10) {
-      Serial.println("  ! No echo for 10 readings. Check: VCC on 5V (not 3V3), GND shared,");
-      Serial.println("    TRIG on GPIO6, ECHO divider into GPIO7, nothing within ~2 cm of the sensor.");
-    }
-  } else {
-    noEchoCount = 0;
-    Serial.printf("raw: %5.1f %5.1f %5.1f  -> %5.1f cm  %s\n", a, b, c, cm, zone);
+  if (warm && baseline < 0) {
+    baseline = raw;
+    Serial.printf("--- Warm. Baseline = %d. Now hold an UNLIT lighter near the sensor and press the gas for 1 s. ---\n",
+                  baseline);
   }
-  delay(200);
+
+  const char *status;
+  if (raw >= 4090) status = "CLIPPED at 4095: divider missing/wrong, or DO wired instead of AO";
+  else if (raw <= 5) status = "ZERO: AO not reaching the pin, or the MQ-2 has no power (is its LED on?)";
+  else if (!warm) status = "warming up...";
+  else if (raw > SMOKE_THRESHOLD) status = "SMOKE / GAS DETECTED (over threshold)";
+  else if (raw > baseline + RISE_ALERT) status = "rising: gas nearby";
+  else status = "clean air";
+
+  if (warm) {
+    Serial.printf("smoke=%4d  (pin %4d mV, AO %.2f V)  baseline %4d  %+5d  %s\n",
+                  raw, pinMv, aoVolts, baseline, raw - baseline, status);
+  } else {
+    Serial.printf("smoke=%4d  (pin %4d mV, AO %.2f V)  warm-up %3lus left  %s\n",
+                  raw, pinMv, aoVolts, (WARMUP_MS - up) / 1000, status);
+  }
+  delay(1000);
 }
