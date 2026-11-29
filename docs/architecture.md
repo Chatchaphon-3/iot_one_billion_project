@@ -24,8 +24,8 @@ flowchart LR
     ESPMCU["ESP32<br/>local logic: distance → LED colour<br/>(works without the network)"]
   end
 
-  US -- "TRIG GPIO5 · ECHO GPIO18 (5V→3.3V divider)" --- ESPMCU
-  DHT -- "GPIO4" --- ESPMCU
+  US -- "TRIG GPIO32 · ECHO GPIO33 (5V→3.3V divider)" --- ESPMCU
+  DHT -- "GPIO25" --- ESPMCU
   MQ2 -- "GPIO34 (ADC1)" --- ESPMCU
   WL -- "GPIO35 (ADC1)" --- ESPMCU
   ESPMCU -- "GPIO13 data" --- LED
@@ -82,17 +82,17 @@ flowchart LR
   class GEM,WEB cloud
 ```
 
-Legend: rounded teal nodes = sensors, orange parallelograms = actuators, dashed orange = optional (servo and relay hardware not available yet). Thick arrows = MQTT uplink, dotted arrows = MQTT commands to the ESP32. There is no door sensor: `garage/sensor/door` reports the servo's commanded position. GPIO25 and GPIO27 are free.
+Legend: rounded teal nodes = sensors, orange parallelograms = actuators, dashed orange = optional (servo and relay hardware not available yet). Thick arrows = MQTT uplink, dotted arrows = MQTT commands to the ESP32. There is no door sensor: `garage/sensor/door` reports the servo's commanded position. All ESP32 signal pins are on the EN / VP / VN side of the DevKit. GPIO27 is spare.
 
 ## Wiring table · ตารางการต่อสาย
 
-Step-by-step build guide with resistors, dividers and a test for each part: [wiring.md](wiring.md)
+All ESP32 signal pins are on the EN / VP / VN side of the DevKit, so one breadboard row is enough. Step-by-step build guide with resistors, dividers and a test for each part: [wiring.md](wiring.md)
 
 | Component | Board | Pin | Type | Status |
 |---|---|---|---|---|
-| HC-SR04 ultrasonic: TRIG | ESP32 sensor node | `GPIO5` | Sensor | Core · available |
-| HC-SR04 ultrasonic: ECHO (via 5V→3.3V divider) | ESP32 sensor node | `GPIO18` | Sensor | Core · available |
-| DHT22 temp & humidity (digital) | ESP32 sensor node | `GPIO4` | Sensor | Core · available |
+| HC-SR04 ultrasonic: TRIG | ESP32 sensor node | `GPIO32` | Sensor | Core · available |
+| HC-SR04 ultrasonic: ECHO (via 5V→3.3V divider) | ESP32 sensor node | `GPIO33` | Sensor | Core · available |
+| DHT22 temp & humidity (digital) | ESP32 sensor node | `GPIO25` | Sensor | Core · available |
 | MQ-2 smoke / gas, AO (divider if module on 5V) | ESP32 sensor node | `GPIO34` (ADC1) | Sensor | Core · available |
 | Water level sensor (analog) | ESP32 sensor node | `GPIO35` (ADC1) | Sensor | Core · available |
 | WS2812B RGB LED ×3 (parking aid) | ESP32 sensor node | `GPIO13` (data) | Actuator | Core · available |

@@ -11,9 +11,11 @@
 #define RELAY_ACTIVE_LOW 1 // most blue relay modules switch ON when IN is LOW
 
 // ===== Pins (see docs/wiring.md) =====
-#define PIN_TRIG    5
-#define PIN_ECHO    18   // through 1k/2k voltage divider
-#define PIN_DHT     4
+// All on ONE side of the DevKit (the EN / VP / VN side) so the board can sit
+// on a single breadboard with only that row of pins reachable.
+#define PIN_TRIG    32
+#define PIN_ECHO    33   // through 1k/2k voltage divider
+#define PIN_DHT     25
 #define PIN_MQ2     34   // ADC1, through 10k/20k divider
 #define PIN_WATER   35   // ADC1
 #define PIN_LEDS    13   // WS2812B DIN via 330 ohm

@@ -254,13 +254,13 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
   <text class="t-lbl" x="28" y="626">No door sensor · ไม่มีเซนเซอร์ประตู</text>
   <text class="t-small" x="28" y="644"><tspan class="mono" style="font-size:10px">garage/sensor/door</tspan> reports</text>
   <text class="t-small" x="28" y="659">the servo&#8217;s commanded position.</text>
-  <text class="t-small" x="28" y="684">Spare pins: GPIO25, GPIO27</text>
+  <text class="t-small" x="28" y="684">Spare: GPIO27 (EN / VP / VN side)</text>
 
   <!-- GPIO pills on the wires -->
   <g class="mono">
-    <rect class="pill-s" x="254" y="58" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="71" text-anchor="middle">GPIO5 · TRIG</text>
-    <rect class="pill-s" x="254" y="80" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="93" text-anchor="middle">GPIO18 · ECHO</text>
-    <rect class="pill-s" x="254" y="139" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="152" text-anchor="middle">GPIO4</text>
+    <rect class="pill-s" x="254" y="58" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="71" text-anchor="middle">GPIO32 · TRIG</text>
+    <rect class="pill-s" x="254" y="80" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="93" text-anchor="middle">GPIO33 · ECHO</text>
+    <rect class="pill-s" x="254" y="139" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="152" text-anchor="middle">GPIO25</text>
     <rect class="pill-s" x="254" y="209" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="222" text-anchor="middle">GPIO34 · ADC1</text>
     <rect class="pill-s" x="254" y="279" width="96" height="18" rx="9"/><text class="mono pill-ts" x="302" y="292" text-anchor="middle">GPIO35 · ADC1</text>
     <rect class="pill-a" x="254" y="393" width="96" height="18" rx="9"/><text class="mono pill-ta" x="302" y="406" text-anchor="middle">GPIO13 · DIN</text>
@@ -487,14 +487,14 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
 </div>
 
 <h2>Wiring table · ตารางการต่อสาย</h2>
-<p class="legend-note" style="margin:-4px 0 12px">Step-by-step build guide with resistors, dividers and a test for each part: <a href="wiring.md">wiring.md</a></p>
+<p class="legend-note" style="margin:-4px 0 12px">All ESP32 signal pins are on the EN / VP / VN side of the DevKit, so one breadboard row is enough. Step-by-step build guide with resistors, dividers and a test for each part: <a href="wiring.md">wiring.md</a></p>
 <div class="table-wrap">
 <table>
   <thead><tr><th>Component</th><th>Board</th><th>Pin</th><th>Type</th><th>Status</th></tr></thead>
   <tbody>
-    <tr><td>HC-SR04 ultrasonic: TRIG</td><td>ESP32 sensor node</td><td class="pin">GPIO5</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
-    <tr><td>HC-SR04 ultrasonic: ECHO (via 5V→3.3V divider)</td><td>ESP32 sensor node</td><td class="pin">GPIO18</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
-    <tr><td>DHT22 temp &amp; humidity (digital)</td><td>ESP32 sensor node</td><td class="pin">GPIO4</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
+    <tr><td>HC-SR04 ultrasonic: TRIG</td><td>ESP32 sensor node</td><td class="pin">GPIO32</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
+    <tr><td>HC-SR04 ultrasonic: ECHO (via 5V→3.3V divider)</td><td>ESP32 sensor node</td><td class="pin">GPIO33</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
+    <tr><td>DHT22 temp &amp; humidity (digital)</td><td>ESP32 sensor node</td><td class="pin">GPIO25</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
     <tr><td>MQ-2 smoke / gas, AO (divider if module on 5V)</td><td>ESP32 sensor node</td><td class="pin">GPIO34 (ADC1)</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
     <tr><td>Water level sensor (analog)</td><td>ESP32 sensor node</td><td class="pin">GPIO35 (ADC1)</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
     <tr><td>WS2812B RGB LED ×3 (parking aid)</td><td>ESP32 sensor node</td><td class="pin">GPIO13 (data)</td><td><span class="chip a">Actuator</span></td><td><span class="chip ok">Core · available</span></td></tr>

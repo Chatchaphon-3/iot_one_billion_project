@@ -20,12 +20,12 @@ For setup and usage see [README.md](README.md). For hardware see [docs/architect
 
 ## Hardware: which part goes on which board
 
-**ESP32 DevKit (sensor node)**, firmware in `sensor-node/`, pins in `config.h`
+**ESP32 DevKit (sensor node)**, firmware in `sensor-node/`, pins in `config.h`. Every signal pin is on **one side** of the board (the EN / VP / VN side), because only one row of pins can be reached on the breadboard.
 
 | Part | Type | Pin |
 |---|---|---|
-| HC-SR04 ultrasonic | sensor | TRIG GPIO5, ECHO GPIO18 (1k/2k divider) |
-| DHT22 | sensor | GPIO4 (10k pull-up) |
+| HC-SR04 ultrasonic | sensor | TRIG GPIO32, ECHO GPIO33 (1k/2k divider) |
+| DHT22 | sensor | GPIO25 (10k pull-up) |
 | MQ-2 (analog) | sensor | GPIO34 (10k/20k divider) |
 | Water level | sensor | GPIO35 |
 | WS2812B × 3 | actuator | GPIO13 (330 Ω) |
