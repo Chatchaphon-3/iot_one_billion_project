@@ -1,0 +1,56 @@
+import 'dotenv/config';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const num = (name, def) => (process.env[name] ? Number(process.env[name]) : def);
+const bool = (name, def) => (process.env[name] ? process.env[name] === 'true' : def);
+
+export const config = {
+  port: num('PORT', 3000),
+  auth: { user: process.env.DASHBOARD_USER || '', pass: process.env.DASHBOARD_PASS || '' },
+
+  mqttUrl: process.env.MQTT_URL || 'mqtt://localhost:1883',
+  mqttEmbedded: bool('MQTT_EMBEDDED', false),
+  mqttEmbeddedPort: num('MQTT_EMBEDDED_PORT', 1883),
+
+  dataDir: path.resolve(here, '..', process.env.DATA_DIR || '../data'),
+
+  gemini: {
+    apiKey: process.env.GEMINI_API_KEY || '',
+    model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+  },
+
+  // Optional time-series DB for sensor readings (InfluxDB 2.x)
+  influx: {
+    url: process.env.INFLUX_URL || '',
+    token: process.env.INFLUX_TOKEN || '',
+    org: process.env.INFLUX_ORG || 'garage',
+    bucket: process.env.INFLUX_BUCKET || 'garage',
+  },
+
+  thresholds: {
+    tempHigh: num('TEMP_HIGH_C', 45),
+    smoke: num('SMOKE_THRESHOLD', 1800),
+    water: num('WATER_THRESHOLD', 1500),
+    luxDark: num('LUX_DARK', 50),
+    lightTimeoutMs: num('LIGHT_TIMEOUT_S', 60) * 1000,
+    parkedCm: num('PARKED_CM', 20),
+  },
+};
+
+export const TOPICS = {
+  // sensor node (ESP32) -> gateway
+  env: 'garage/sensor/env',
+  distance: 'garage/sensor/distance',
+  door: 'garage/sensor/door',
+  sensorStatus: 'garage/sensor/status',
+  actuators: 'garage/sensor/actuators',
+  // vision service (Pi) -> server
+  lux: 'garage/gateway/lux',
+  vision: 'garage/gateway/vision',
+  visionStatus: 'garage/gateway/status',
+  // server -> sensor node
+  cmdDoor: 'garage/cmd/door',
+  cmdLight: 'garage/cmd/light',
+};

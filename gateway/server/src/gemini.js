@@ -1,0 +1,49 @@
+import fs from 'node:fs';
+import { config } from './config.js';
+
+const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
+
+/**
+ * Ask Gemini to explain an anomaly in Thai, optionally with a camera frame.
+ * Returns a short message string, or null when Gemini is not configured / fails.
+ */
+export async function analyzeAnomaly({ type, detail, sensors, imagePath }) {
+  if (!config.gemini.apiKey) return null;
+
+  const prompt = `คุณคือระบบรักษาความปลอดภัยของโรงจอดรถอัจฉริยะ (Smart Garage)
+เกิดเหตุการณ์ผิดปกติ: ${type} — ${detail}
+ค่าจากเซนเซอร์ล่าสุด (JSON): ${JSON.stringify(sensors)}
+${imagePath ? 'แนบภาพจากกล้องในโรงรถ ณ เวลาที่เกิดเหตุ' : 'ไม่มีภาพจากกล้อง'}
+
+ช่วยวิเคราะห์สั้นๆ เป็นภาษาไทยไม่เกิน 2 ประโยค: เกิดอะไรขึ้น อันตรายแค่ไหน และเจ้าของควรทำอะไรทันที
+ถ้ามีภาพ ให้บอกสิ่งที่เห็นในภาพที่เกี่ยวข้อง (เช่น มีคนแปลกหน้า, ควัน, น้ำท่วม)`;
+
+  const parts = [{ text: prompt }];
+  if (imagePath && fs.existsSync(imagePath)) {
+    parts.push({
+      inline_data: { mime_type: 'image/jpeg', data: fs.readFileSync(imagePath).toString('base64') },
+    });
+  }
+
+  try {
+    const res = await fetch(`${ENDPOINT}/${config.gemini.model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.gemini.apiKey },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: { temperature: 0.3, maxOutputTokens: 300 },
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) {
+      console.error('[gemini] HTTP', res.status, (await res.text()).slice(0, 300));
+      return null;
+    }
+    const json = await res.json();
+    const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim();
+    return text || null;
+  } catch (err) {
+    console.error('[gemini]', err.message);
+    return null;
+  }
+}

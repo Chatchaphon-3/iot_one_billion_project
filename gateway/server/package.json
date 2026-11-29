@@ -1,0 +1,24 @@
+{
+  "name": "smart-garage-server",
+  "version": "1.0.0",
+  "description": "Smart Garage gateway server: MQTT <-> SQLite <-> dashboard, Gemini anomaly alerts",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "simulate": "node scripts/simulate.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.10.0",
+    "dotenv": "^16.4.0",
+    "express": "^5.1.0",
+    "mqtt": "^5.10.0"
+  },
+  "optionalDependencies": {
+    "aedes": "^1.0.0"
+  }
+}

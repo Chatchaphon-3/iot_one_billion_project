@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Smart Garage</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1>Dashboard <span class="sub">โรงจอดรถอัจฉริยะ</span></h1>
+    <div class="pills">
+      <span class="pill" id="pill-door"><i></i><span>สถานะโรงรถ: –</span></span>
+      <span class="pill" id="pill-temp"><i></i><span>อุณหภูมิ: –</span></span>
+      <span class="pill" id="pill-smoke"><i></i><span>ควัน: –</span></span>
+      <span class="pill" id="pill-sensor"><i></i><span>Sensor node</span></span>
+      <span class="pill" id="pill-vision"><i></i><span>กล้อง</span></span>
+    </div>
+  </header>
+
+  <div class="alarm-banner" id="alarm-banner" hidden>
+    <span>⚠ แจ้งเตือนฉุกเฉิน: ดูรายละเอียดในกิจกรรมล่าสุด</span>
+    <button id="btn-ack">รับทราบ</button>
+  </div>
+
+  <main>
+    <section class="row-main">
+      <div class="card camera-card">
+        <div class="camera">
+          <img id="camera-img" alt="ภาพจากกล้องในโรงรถ" hidden />
+          <div class="camera-empty" id="camera-empty">ไม่มีภาพจากกล้อง</div>
+          <div class="plate-tag" id="plate-tag" hidden></div>
+          <div class="detect-tags">
+            <span id="tag-person" hidden>👤 คน</span>
+            <span id="tag-car" hidden>🚗 รถ</span>
+          </div>
+        </div>
+        <div class="door-buttons">
+          <button class="btn primary" id="btn-open">เปิดประตู</button>
+          <button class="btn soft" id="btn-close">ปิดประตู</button>
+        </div>
+      </div>
+
+      <div class="side">
+        <div class="card">
+          <dl class="kv">
+            <dt>สถานะ</dt><dd id="park-status">–</dd>
+            <dt>ทะเบียน</dt><dd id="park-plate">–</dd>
+            <dt>จอดเมื่อ</dt><dd id="park-since">–</dd>
+          </dl>
+        </div>
+        <div class="card activity">
+          <h2>กิจกรรมล่าสุด</h2>
+          <ul id="events"></ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="tiles">
+      <div class="tile"><span class="label">อุณหภูมิ</span><span class="value" id="v-temp">–</span></div>
+      <div class="tile"><span class="label">ความชื้น</span><span class="value" id="v-hum">–</span></div>
+      <div class="tile"><span class="label">ควัน/แก๊ส (MQ-2)</span><span class="value" id="v-smoke">–</span></div>
+      <div class="tile"><span class="label">ระดับน้ำ</span><span class="value" id="v-water">–</span></div>
+      <div class="tile"><span class="label">ความสว่าง (BH1750)</span><span class="value" id="v-lux">–</span></div>
+      <div class="tile">
+        <span class="label">ระยะรถถึงผนัง</span>
+        <span class="value" id="v-dist">–</span>
+        <span class="leds" id="leds"><i class="g"></i><i class="y"></i><i class="r"></i></span>
+      </div>
+    </section>
+
+    <section class="controls">
+      <div class="card control">
+        <h2>ไฟเพดาน <span class="muted" id="light-state">–</span></h2>
+        <div class="seg" id="light-mode">
+          <button data-mode="auto">อัตโนมัติ</button>
+          <button data-mode="on">เปิด</button>
+          <button data-mode="off">ปิด</button>
+        </div>
+      </div>
+      <div class="card control">
+        <h2>ระบบกันขโมย</h2>
+        <label class="switch">
+          <input type="checkbox" id="armed" />
+          <span class="track"></span>
+          <span id="armed-label">ปิดอยู่</span>
+        </label>
+      </div>
+    </section>
+
+    <section class="card charts-card">
+      <div class="charts-head">
+        <h2>คุณภาพอากาศในโรงรถ</h2>
+        <div class="seg" id="range">
+          <button data-min="60">1 ชม.</button>
+          <button data-min="360">6 ชม.</button>
+          <button data-min="1440">24 ชม.</button>
+        </div>
+      </div>
+      <div class="charts" id="charts">
+        <figure class="chart" data-key="temp"><figcaption>อุณหภูมิ (°C)</figcaption><div class="plot"></div></figure>
+        <figure class="chart" data-key="hum"><figcaption>ความชื้น (%)</figcaption><div class="plot"></div></figure>
+        <figure class="chart" data-key="smoke"><figcaption>ควัน/แก๊ส (MQ-2, ADC)</figcaption><div class="plot"></div></figure>
+      </div>
+      <div class="tooltip" id="tooltip" hidden></div>
+      <details class="table-view">
+        <summary>ดูข้อมูลเป็นตาราง</summary>
+        <div class="table-wrap"><table id="readings-table"></table></div>
+      </details>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

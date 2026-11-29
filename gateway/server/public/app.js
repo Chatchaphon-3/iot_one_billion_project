@@ -1,0 +1,327 @@
+const $ = (id) => document.getElementById(id);
+const fmtTime = (ts) => new Date(ts).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+const fmtDateTime = (ts) =>
+  new Date(ts).toLocaleString('th-TH', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'numeric', year: '2-digit' });
+const val = (v, unit, digits = 1) => (v == null ? '–' : `${Number(v).toFixed(digits)}${unit}`);
+
+const api = (path, body) =>
+  fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
+    .then((r) => r.json());
+
+let state = null;
+
+// ---------- live state ----------
+
+function setPill(id, level, text) {
+  const el = $(id);
+  el.className = `pill ${level}`;
+  el.querySelector('span').textContent = text;
+}
+
+function render(s) {
+  state = s;
+  const doorOpen = s.door === 'open';
+  setPill('pill-door', doorOpen ? 'warning' : s.door === 'closed' ? 'good' : '', `สถานะโรงรถ: ${doorOpen ? 'เปิด' : s.door === 'closed' ? 'ปิด' : '–'}`);
+  setPill('pill-temp', s.alerts.temp ? 'critical' : s.env.temp != null ? 'good' : '', `อุณหภูมิ: ${s.alerts.temp ? 'สูง' : s.env.temp != null ? 'ปกติ' : '–'}`);
+  setPill('pill-smoke', s.alerts.smoke ? 'critical' : s.env.smoke != null ? 'good' : '', `ควัน: ${s.alerts.smoke ? 'ตรวจพบ!' : s.env.smoke != null ? 'ไม่มี' : '–'}`);
+  setPill('pill-sensor', s.online.sensor ? 'good' : 'critical', `Sensor node: ${s.online.sensor ? 'ออนไลน์' : 'ออฟไลน์'}`);
+  setPill('pill-vision', s.online.vision ? 'good' : 'critical', `กล้อง: ${s.online.vision ? `ออนไลน์${s.vision.fps ? ` · ${s.vision.fps} fps` : ''}` : 'ออฟไลน์'}`);
+
+  $('alarm-banner').hidden = !s.alarm.alert;
+
+  // camera overlays
+  const plate = s.parking.plate || s.vision.plate;
+  $('plate-tag').hidden = !plate;
+  $('plate-tag').textContent = plate ? `ทะเบียน ${plate}` : '';
+  $('tag-person').hidden = !s.vision.person;
+  $('tag-car').hidden = !s.vision.car;
+
+  // parking card
+  $('park-status').textContent = s.parking.occupied ? 'มีรถจอด' : 'ว่าง';
+  $('park-plate').textContent = s.parking.plate || '–';
+  $('park-since').textContent = s.parking.since ? fmtDateTime(s.parking.since) : '–';
+
+  // tiles
+  $('v-temp').textContent = val(s.env.temp, '°C');
+  $('v-hum').textContent = val(s.env.hum, '%');
+  $('v-smoke').textContent = val(s.env.smoke, '', 0);
+  $('v-water').textContent = val(s.env.water, '', 0);
+  $('v-lux').textContent = val(s.lux, ' lx', 0);
+  $('v-dist').textContent = val(s.distance.cm, ' cm');
+  $('v-temp').parentElement.classList.toggle('alert', s.alerts.temp);
+  $('v-smoke').parentElement.classList.toggle('alert', s.alerts.smoke);
+  $('v-water').parentElement.classList.toggle('alert', s.alerts.water);
+  $('leds').className = `leds ${s.distance.zone || ''}`;
+
+  // controls
+  $('light-state').textContent = `(ตอนนี้: ${s.light === 'on' ? 'เปิด' : 'ปิด'})`;
+  for (const b of $('light-mode').children) b.classList.toggle('active', b.dataset.mode === s.lightMode);
+  $('armed').checked = s.alarm.armed;
+  $('armed-label').textContent = s.alarm.armed ? 'เปิดอยู่' : 'ปิดอยู่';
+}
+
+// ---------- events ----------
+
+const events = new Map();
+
+function renderEvents() {
+  const list = $('events');
+  list.replaceChildren();
+  const sorted = [...events.values()].sort((a, b) => b.ts - a.ts).slice(0, 40);
+  for (const ev of sorted) {
+    const li = document.createElement('li');
+    li.className = ev.severity;
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    const msg = document.createElement('span');
+    msg.textContent = ev.message;
+    const time = document.createElement('span');
+    time.className = 'time';
+    time.textContent = fmtTime(ev.ts);
+    li.append(dot, msg, time);
+    if (ev.ai_message) {
+      const ai = document.createElement('div');
+      ai.className = 'ai';
+      ai.textContent = `🤖 ${ev.ai_message}`;
+      li.append(ai);
+    }
+    if (ev.snapshot) {
+      const a = document.createElement('a');
+      a.className = 'snap';
+      a.href = `/snapshots/${encodeURIComponent(ev.snapshot)}`;
+      a.target = '_blank';
+      a.textContent = '📷 ดูภาพ';
+      li.append(a);
+    }
+    list.append(li);
+  }
+}
+
+// ---------- camera (polls the frame written by vision.py) ----------
+
+function refreshCamera() {
+  const img = new Image();
+  img.onload = () => {
+    $('camera-img').src = img.src;
+    $('camera-img').hidden = false;
+    $('camera-empty').hidden = true;
+  };
+  img.onerror = () => {
+    $('camera-img').hidden = true;
+    $('camera-empty').hidden = false;
+  };
+  img.src = `/camera/latest.jpg?t=${Date.now()}`;
+}
+
+// ---------- controls ----------
+
+$('btn-open').onclick = () => api('/api/door', { action: 'open' });
+$('btn-close').onclick = () => api('/api/door', { action: 'close' });
+$('btn-ack').onclick = () => api('/api/alarm/ack', {});
+$('armed').onchange = (e) => api('/api/alarm/arm', { armed: e.target.checked });
+for (const b of $('light-mode').children) b.onclick = () => api('/api/light', { mode: b.dataset.mode });
+
+// ---------- history charts (small multiples, shared crosshair) ----------
+
+const SERIES = [
+  { key: 'temp', label: 'อุณหภูมิ', unit: '°C', color: '--series-temp', digits: 1 },
+  { key: 'hum', label: 'ความชื้น', unit: '%', color: '--series-hum', digits: 1 },
+  { key: 'smoke', label: 'ควัน', unit: '', color: '--series-smoke', digits: 0 },
+];
+const SVG = 'http://www.w3.org/2000/svg';
+const M = { l: 40, r: 44, t: 10, b: 22 };
+let rangeMin = 60;
+let readings = [];
+const charts = []; // { key, svg, x, y, hair, dot }
+
+function el(name, attrs, parent) {
+  const e = document.createElementNS(SVG, name);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  parent?.append(e);
+  return e;
+}
+
+function niceTicks(min, max, n = 3) {
+  const step0 = (max - min) / n || 1;
+  const mag = 10 ** Math.floor(Math.log10(step0));
+  const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= step0);
+  const lo = Math.floor(min / step) * step;
+  const ticks = [];
+  for (let v = lo; v <= max + step / 2; v += step) ticks.push(+v.toFixed(6));
+  return ticks;
+}
+
+function drawCharts() {
+  charts.length = 0;
+  const color = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const t0 = Date.now() - rangeMin * 60000;
+  const t1 = Date.now();
+
+  for (const s of SERIES) {
+    const plot = document.querySelector(`.chart[data-key="${s.key}"] .plot`);
+    plot.replaceChildren();
+    const W = plot.clientWidth;
+    const H = plot.clientHeight;
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${s.label} ย้อนหลัง ${rangeMin} นาที` }, plot);
+    const pts = readings.filter((r) => r[s.key] != null);
+
+    if (!pts.length) {
+      el('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', class: 'empty' }, svg).textContent = 'ยังไม่มีข้อมูล';
+      continue;
+    }
+
+    const vals = pts.map((r) => r[s.key]);
+    let lo = Math.min(...vals);
+    let hi = Math.max(...vals);
+    if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+    const ticks = niceTicks(lo, hi);
+    lo = Math.min(lo, ticks[0]);
+    hi = Math.max(hi, ticks[ticks.length - 1]);
+
+    const x = (ts) => M.l + ((ts - t0) / (t1 - t0)) * (W - M.l - M.r);
+    const y = (v) => H - M.b - ((v - lo) / (hi - lo)) * (H - M.t - M.b);
+
+    for (const t of ticks) {
+      el('line', { x1: M.l, x2: W - M.r, y1: y(t), y2: y(t), class: 'grid' }, svg);
+      el('text', { x: M.l - 6, y: y(t) + 4, 'text-anchor': 'end', class: 'axis' }, svg).textContent = t;
+    }
+    for (const [ts, anchor] of [[t0, 'start'], [(t0 + t1) / 2, 'middle'], [t1, 'end']]) {
+      el('text', { x: x(ts), y: H - 4, 'text-anchor': anchor, class: 'axis' }, svg).textContent = fmtTime(ts);
+    }
+
+    // Break the line where readings are missing for more than 3 buckets.
+    const gap = ((t1 - t0) / 120) * 3;
+    let d = '';
+    pts.forEach((r, i) => {
+      const move = i === 0 || r.ts - pts[i - 1].ts > gap;
+      d += `${move ? 'M' : 'L'}${x(r.ts).toFixed(1)},${y(r[s.key]).toFixed(1)}`;
+    });
+    const stroke = color(s.color);
+    el('path', { d, class: 'line', stroke }, svg);
+
+    // Direct label on the latest value only.
+    const last = pts[pts.length - 1];
+    el('circle', { cx: x(last.ts), cy: y(last[s.key]), r: 4, fill: stroke, stroke: color('--surface'), 'stroke-width': 2 }, svg);
+    el('text', { x: x(last.ts) + 8, y: y(last[s.key]) + 4, class: 'end-label' }, svg).textContent =
+      last[s.key].toFixed(s.digits);
+
+    const hair = el('line', { y1: M.t, y2: H - M.b, class: 'hair', visibility: 'hidden' }, svg);
+    const dot = el('circle', { r: 4, fill: stroke, stroke: color('--surface'), 'stroke-width': 2, visibility: 'hidden' }, svg);
+    const hit = el('rect', { x: M.l, y: 0, width: Math.max(0, W - M.l - M.r), height: H, fill: 'transparent' }, svg);
+    hit.addEventListener('pointermove', (e) => hover(e, x, t0, t1, W));
+    hit.addEventListener('pointerleave', unhover);
+    charts.push({ s, x, y, hair, dot });
+  }
+}
+
+function hover(e, x, t0, t1, W) {
+  const box = e.currentTarget.getBoundingClientRect();
+  const ts = t0 + ((e.clientX - box.left) / box.width) * (t1 - t0);
+  let best = null;
+  for (const r of readings) if (!best || Math.abs(r.ts - ts) < Math.abs(best.ts - ts)) best = r;
+  if (!best) return;
+
+  for (const c of charts) {
+    const v = best[c.s.key];
+    const cx = c.x(best.ts);
+    c.hair.setAttribute('x1', cx);
+    c.hair.setAttribute('x2', cx);
+    c.hair.setAttribute('visibility', 'visible');
+    c.dot.setAttribute('visibility', v == null ? 'hidden' : 'visible');
+    if (v != null) { c.dot.setAttribute('cx', cx); c.dot.setAttribute('cy', c.y(v)); }
+  }
+
+  const tip = $('tooltip');
+  tip.replaceChildren();
+  const t = document.createElement('div');
+  t.className = 't';
+  t.textContent = fmtDateTime(best.ts);
+  tip.append(t);
+  const color = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  for (const s of SERIES) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const key = document.createElement('span');
+    key.className = 'key';
+    key.style.background = color(s.color);
+    const b = document.createElement('b');
+    b.textContent = best[s.key] == null ? '–' : `${best[s.key].toFixed(s.digits)}${s.unit}`;
+    const name = document.createElement('span');
+    name.textContent = s.label;
+    row.append(key, b, name);
+    tip.append(row);
+  }
+  const card = document.querySelector('.charts-card').getBoundingClientRect();
+  tip.hidden = false;
+  const left = Math.min(e.clientX - card.left + 14, card.width - tip.offsetWidth - 8);
+  tip.style.left = `${left}px`;
+  tip.style.top = `${box.top - card.top + 10}px`;
+}
+
+function unhover() {
+  $('tooltip').hidden = true;
+  for (const c of charts) {
+    c.hair.setAttribute('visibility', 'hidden');
+    c.dot.setAttribute('visibility', 'hidden');
+  }
+}
+
+function renderTable() {
+  const table = $('readings-table');
+  table.replaceChildren();
+  const head = table.insertRow();
+  for (const h of ['เวลา', 'อุณหภูมิ (°C)', 'ความชื้น (%)', 'ควัน', 'ระดับน้ำ', 'แสง (lx)']) {
+    const th = document.createElement('th');
+    th.textContent = h;
+    head.append(th);
+  }
+  for (const r of [...readings].reverse()) {
+    const row = table.insertRow();
+    for (const v of [fmtDateTime(r.ts), r.temp, r.hum, r.smoke, r.water, r.lux]) row.insertCell().textContent = v ?? '–';
+  }
+}
+
+async function loadReadings() {
+  $('charts').classList.add('loading');
+  readings = await api(`/api/readings?minutes=${rangeMin}`);
+  $('charts').classList.remove('loading');
+  drawCharts();
+  renderTable();
+}
+
+for (const b of $('range').children) {
+  b.onclick = () => {
+    rangeMin = Number(b.dataset.min);
+    for (const o of $('range').children) o.classList.toggle('active', o === b);
+    loadReadings();
+  };
+}
+$('range').children[0].classList.add('active');
+
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(drawCharts, 150);
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawCharts);
+
+// ---------- boot ----------
+
+(async () => {
+  render(await api('/api/state'));
+  for (const ev of await api('/api/events?limit=40')) events.set(ev.id, ev);
+  renderEvents();
+  loadReadings();
+
+  const es = new EventSource('/api/stream');
+  es.addEventListener('state', (e) => render(JSON.parse(e.data)));
+  es.addEventListener('event', (e) => {
+    const ev = JSON.parse(e.data);
+    events.set(ev.id, ev);
+    renderEvents();
+  });
+
+  refreshCamera();
+  setInterval(refreshCamera, 1000);
+  setInterval(loadReadings, 30000);
+})();

@@ -1,0 +1,141 @@
+# Smart Garage — โรงจอดรถอัจฉริยะ
+
+IoT term project (2110575 IoT Systems and Digital Solutions, 2026/1).
+
+- **Architecture diagram:** [docs/architecture.html](docs/architecture.html) (open in a browser) · [docs/architecture.md](docs/architecture.md)
+- **Wiring, step by step:** [docs/wiring.md](docs/wiring.md)
+
+```
+iot/
+├── sensor-node/            ESP32 firmware (Arduino)
+│   ├── sensor-node.ino
+│   └── config.h            WiFi, MQTT host, pins, thresholds, optional parts
+├── gateway/                runs on the Raspberry Pi 5
+│   ├── server/             Express server + dashboard (Node.js)
+│   ├── vision/             camera → YOLO → EasyOCR, BH1750 (Python)
+│   ├── mosquitto/          broker config
+│   ├── systemd/            auto-start services
+│   └── data/               created at runtime: garage.db, latest.jpg, snapshots/
+└── docs/
+```
+
+## Features → where they live
+
+| # | Feature | How |
+|---|---------|-----|
+| 1 | See the parked car on the dashboard (plate, photo) | `vision.py` reads the plate, the server opens a parking session when the ultrasonic distance settles below `PARKED_CM` and saves a snapshot |
+| 2 | Garage air quality on the dashboard (humidity, temperature, smoke) | DHT22 + MQ-2 → `garage/sensor/env` → InfluxDB/SQLite → live tiles + history charts |
+| 3 | Anti-theft alert, garage open/close log | every door open/close is logged in กิจกรรมล่าสุด. If **ระบบกันขโมย** is on and the camera sees a person, the dashboard shows a red alert, a snapshot is saved and Gemini analyses the frame |
+| 4 | LEDs that help you park without hitting the wall | runs locally on the ESP32: green > 15 cm, yellow 6–15 cm, blinking red < 6 cm (`config.h`) |
+| 5 | Open/close the door from the dashboard | `POST /api/door` → `garage/cmd/door` → SG90 servo |
+| 6 | Ceiling light turns on when a person or car comes in | the camera sees a person/car (or the car moves on the ultrasonic) **and** the BH1750 reads below `LUX_DARK` → `garage/cmd/light on`. It turns off after `LIGHT_TIMEOUT_S` without motion |
+
+## MQTT topics (rubric 10)
+
+| Topic | Direction | Payload | Purpose |
+|-------|-----------|---------|---------|
+| `garage/sensor/env` | ESP32 → server | `{"temp":28.4,"hum":61,"smoke":412,"water":95}` every 5 s | air quality and flood level, stored as a time series |
+| `garage/sensor/distance` | ESP32 → server | `{"cm":12.3,"zone":"yellow"}` on change / 2 s | parking position → parked/empty detection, motion |
+| `garage/sensor/door` | ESP32 → server | `{"state":"open"}` retained | door state (servo position) for the open/close log |
+| `garage/sensor/actuators` | ESP32 → server | `{"door","light"}` retained | actual actuator state |
+| `garage/sensor/status` | ESP32 → server | `online` / `offline` (LWT) | node health on the dashboard |
+| `garage/gateway/vision` | vision.py → server | `{"person":false,"car":true,"plate":"กข 2342","conf":0.82,"fps":6.5}` | image-processing results drive parking log, light, anti-theft alert |
+| `garage/gateway/lux` | vision.py → server | `{"lux":35.2}` every 2 s | darkness check for the auto light |
+| `garage/gateway/status` | vision.py → server | `online` / `offline` (LWT) | camera health |
+| `garage/cmd/door` | server → ESP32 | `open` / `close` | servo |
+| `garage/cmd/light` | server → ESP32 | `on` / `off` | relay |
+
+## Try it on a laptop first (no hardware)
+
+```bash
+cd gateway/server
+npm install
+cp .env.example .env          # then set MQTT_EMBEDDED=true and clear INFLUX_URL
+npm start                     # http://localhost:3000
+npm run simulate              # in a second terminal: fake ESP32 + camera
+```
+
+The simulator drives a car in and out every minute. Type `s` + Enter for a smoke spike, or `p` to toggle "person seen" (turn ระบบกันขโมย on first to get the intrusion alert).
+
+## Raspberry Pi 5 setup
+
+```bash
+# 1. system packages
+sudo apt update
+sudo apt install -y mosquitto mosquitto-clients i2c-tools python3-venv nodejs npm
+sudo raspi-config                       # Interface Options → I2C → enable
+sudo cp gateway/mosquitto/garage.conf /etc/mosquitto/conf.d/
+sudo systemctl restart mosquitto
+
+# 2. InfluxDB 2.x (time-series DB, rubric 12)
+#    https://docs.influxdata.com/influxdb/v2/install/  (Linux arm64 / apt)
+#    then:  influx setup --org garage --bucket garage --username admin --password <pw> --force
+#           influx auth list            # copy the token into gateway/server/.env (INFLUX_TOKEN)
+
+# 3. server
+cd gateway/server && npm install && cp .env.example .env && nano .env   # GEMINI_API_KEY, INFLUX_TOKEN
+npm start
+
+# 4. vision (another terminal)
+cd gateway/vision
+python3 -m venv .venv --system-site-packages     # system-site-packages lets picamera2 work
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python vision.py --camera 0            # or --camera picam
+```
+
+The first run downloads `yolo11n.pt` and the EasyOCR Thai/English models (about 100 MB, needs internet).
+
+Auto-start on boot: copy `gateway/systemd/*.service` to `/etc/systemd/system/`, fix the paths/user, then `sudo systemctl enable --now garage-server garage-vision`.
+
+Get a Gemini API key at https://aistudio.google.com/apikey. Without one, alerts still work, but you only get the template message and no AI analysis.
+
+## ESP32 setup
+
+1. Arduino IDE → Boards Manager → install **esp32** by Espressif.
+2. Library Manager → install **PubSubClient**, **ArduinoJson** (v7), **DHT sensor library** (+ Adafruit Unified Sensor), **Adafruit NeoPixel**, **ESP32Servo**.
+3. Edit `sensor-node/config.h`: WiFi, `MQTT_HOST` = the Pi's IP (`hostname -I`), and set `USE_*` to 0 for parts you don't have.
+4. Upload, then open Serial Monitor at 115200. You should see `[sensor] dist=… zone=… temp=…` every 2 s and `mqtt=ok`.
+5. Type `door open` / `door close` and `light on` / `light off` in the Serial Monitor to test actuators without the server.
+
+## Tuning
+
+| Setting | Where | Meaning |
+|---------|-------|---------|
+| `YELLOW_CM`, `RED_CM` | `config.h` | parking LED zones |
+| `PARKED_CM` | `.env` | the car counts as parked when it stays closer than this for 3 s. Must be below the empty-garage distance |
+| `SMOKE_THRESHOLD`, `WATER_THRESHOLD`, `TEMP_HIGH_C` | `.env` | dashboard alerts and Gemini analysis. Check your raw MQ-2 value in clean air first |
+| `LUX_DARK`, `LIGHT_TIMEOUT_S` | `.env` | auto ceiling light |
+| `--imgsz`, `--ocr-interval` | `vision.py` | speed vs accuracy on the Pi |
+
+If your plates are hard to read, train or download a YOLO licence-plate detector and pass `--plate-model plate.pt`. Without one, OCR runs on the lower part of the car box.
+
+## Evaluation (rubric 9)
+
+1. Take ~30–50 photos with the real camera: different plates, distances, angles and lighting, plus some empty-garage photos.
+2. Put them in `dataset/` with a `labels.csv`:
+   ```csv
+   filename,plate
+   img001.jpg,กข 2342
+   img002.jpg,1กข 234
+   empty01.jpg,
+   ```
+3. `python evaluate.py dataset/ --out eval_out/`
+4. Use `eval_out/summary.json` for the numbers slide (detection FPS, end-to-end FPS, car detection rate, plate exact-match accuracy, character accuracy), and `eval_out/success/` + `eval_out/failure/` for the qualitative slide (every failure is labelled with its reason).
+
+The live FPS on the Pi is also shown on the dashboard (กล้อง pill) and drawn on the camera frame.
+
+## Dashboard API
+
+| Method | Path | Body |
+|--------|------|------|
+| GET | `/api/state` | live state |
+| GET | `/api/events?limit=30` | activity log |
+| GET | `/api/sessions` | parking history |
+| GET | `/api/readings?minutes=60` | history (from InfluxDB or SQLite) |
+| GET | `/api/stream` | Server-Sent Events: `state`, `event` |
+| POST | `/api/door` | `{"action":"open"\|"close"}` |
+| POST | `/api/light` | `{"mode":"auto"\|"on"\|"off"}` |
+| POST | `/api/alarm/arm` | `{"armed":true}` |
+| POST | `/api/alarm/ack` | (clears the red alert banner) |
+
+Set `DASHBOARD_USER` / `DASHBOARD_PASS` in `.env` to put the dashboard behind a password.

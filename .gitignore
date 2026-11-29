@@ -1,0 +1,7 @@
+node_modules/
+gateway/data/
+gateway/server/.env
+gateway/vision/.venv/
+gateway/vision/eval_out/
+*.pt
+__pycache__/

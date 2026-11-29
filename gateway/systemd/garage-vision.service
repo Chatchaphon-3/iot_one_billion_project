@@ -1,0 +1,12 @@
+[Unit]
+Description=Smart Garage vision (YOLO + EasyOCR + BH1750)
+After=network-online.target mosquitto.service
+
+[Service]
+WorkingDirectory=/home/pi/iot/gateway/vision
+ExecStart=/home/pi/iot/gateway/vision/.venv/bin/python vision.py --camera 0
+Restart=always
+User=pi
+
+[Install]
+WantedBy=multi-user.target

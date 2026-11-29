@@ -1,0 +1,13 @@
+[Unit]
+Description=Smart Garage server (Express, MQTT, dashboard)
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/home/pi/iot/gateway/server
+ExecStart=/usr/bin/node src/index.js
+Restart=always
+User=pi
+
+[Install]
+WantedBy=multi-user.target

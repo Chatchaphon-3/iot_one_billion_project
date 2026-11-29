@@ -1,0 +1,88 @@
+// Fake sensor node + vision service for testing the server/dashboard without hardware.
+//   node scripts/simulate.js [mqtt://host:1883]
+// Scenario loops every ~60 s: car drives in -> parks -> leaves. Door follows dashboard commands.
+// Type in the terminal:  s = smoke spike,  p = person seen (intrusion if anti-theft is on)
+import readline from 'node:readline';
+import mqtt from 'mqtt';
+
+const url = process.argv[2] || process.env.MQTT_URL || 'mqtt://localhost:1883';
+const sensor = mqtt.connect(url, {
+  clientId: 'sim-esp32',
+  will: { topic: 'garage/sensor/status', payload: 'offline', retain: true },
+});
+const vision = mqtt.connect(url, {
+  clientId: 'sim-vision',
+  will: { topic: 'garage/gateway/status', payload: 'offline', retain: true },
+});
+
+const pub = (c, topic, obj, retain = false) =>
+  c.publish(topic, typeof obj === 'string' ? obj : JSON.stringify(obj), { retain });
+
+let temp = 29;
+let hum = 62;
+let smoke = 400;
+let door = 'closed';
+let light = 'off';
+let person = false;
+
+sensor.on('connect', () => {
+  console.log('[sim] sensor node connected to', url);
+  pub(sensor, 'garage/sensor/status', 'online', true);
+  pub(sensor, 'garage/sensor/door', { state: door }, true);
+  sensor.subscribe('garage/cmd/#');
+});
+vision.on('connect', () => pub(vision, 'garage/gateway/status', 'online', true));
+
+sensor.on('message', (topic, buf) => {
+  const cmd = buf.toString();
+  console.log('[sim] command', topic, cmd);
+  if (topic === 'garage/cmd/door') {
+    // Like the firmware: door state = servo position, reported right away.
+    door = cmd === 'open' ? 'open' : 'closed';
+    pub(sensor, 'garage/sensor/door', { state: door }, true);
+  }
+  if (topic === 'garage/cmd/light') {
+    light = cmd;
+    pub(sensor, 'garage/sensor/actuators', { light, door }, true);
+  }
+});
+
+// environment every 5 s
+setInterval(() => {
+  temp += (Math.random() - 0.5) * 0.4;
+  hum += (Math.random() - 0.5) * 1;
+  smoke = Math.max(300, smoke * 0.85 + (380 + Math.random() * 60) * 0.15);
+  pub(sensor, 'garage/sensor/env', {
+    temp: +temp.toFixed(1),
+    hum: +hum.toFixed(1),
+    smoke: Math.round(smoke),
+    water: Math.round(80 + Math.random() * 20),
+  });
+}, 5000);
+
+// distance / vision scenario, 500 ms ticks
+const zone = (cm) => (cm > 15 ? 'green' : cm > 6 ? 'yellow' : 'red');
+let t = 0;
+setInterval(() => {
+  t = (t + 0.5) % 60;
+  let cm;
+  let car = false;
+  if (t < 10) cm = 120; // empty
+  else if (t < 20) { cm = 120 - (t - 10) * 11.5; car = true; } // driving in
+  else if (t < 45) { cm = 5; car = t < 25; } // parked (car visible briefly while settling)
+  else if (t < 50) { cm = 5 + (t - 45) * 23; car = true; } // reversing out
+  else cm = 120;
+  pub(sensor, 'garage/sensor/distance', { cm: +cm.toFixed(1), zone: zone(cm) });
+
+  const lux = light === 'on' ? 320 : 12; // dark garage unless the ceiling light is on
+  pub(vision, 'garage/gateway/lux', { lux });
+  const plate = car && t > 14 && t < 25 ? 'กข 2342' : null;
+  pub(vision, 'garage/gateway/vision', { person, car, plate, conf: plate ? 0.82 : null, fps: 6.5 });
+}, 500);
+
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const k = line.trim();
+  if (k === 's') { smoke = 2600; console.log('[sim] smoke spike'); }
+  if (k === 'p') { person = !person; console.log('[sim] person', person); }
+});
+console.log('[sim] keys: s=smoke spike, p=toggle person');

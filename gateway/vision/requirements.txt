@@ -1,0 +1,7 @@
+ultralytics>=8.3
+easyocr>=1.7
+opencv-python-headless>=4.9
+paho-mqtt>=2.0
+smbus2>=0.5      # BH1750 over I2C (Raspberry Pi only)
+pillow>=10       # Thai text on evaluation images
+# Pi Camera users: install picamera2 from apt instead (sudo apt install python3-picamera2)
