@@ -20,6 +20,10 @@
     </div>
   </header>
 
+  <div class="conn-banner" id="conn-banner" role="status" hidden>
+    ขาดการเชื่อมต่อกับเซิร์ฟเวอร์ ข้อมูลที่เห็นอาจไม่ใช่ค่าล่าสุด กำลังเชื่อมต่อใหม่…
+  </div>
+
   <div class="alarm-banner" id="alarm-banner" hidden>
     <span>⚠ แจ้งเตือนฉุกเฉิน: ดูรายละเอียดในกิจกรรมล่าสุด</span>
     <button id="btn-ack">รับทราบ</button>
@@ -52,8 +56,16 @@
           </dl>
         </div>
         <div class="card activity">
-          <h2>กิจกรรมล่าสุด</h2>
+          <div class="card-head">
+            <h2>กิจกรรมล่าสุด</h2>
+            <div class="seg small" id="event-filter">
+              <button data-filter="all" class="active">ทั้งหมด</button>
+              <button data-filter="door">ประตู</button>
+              <button data-filter="alert">แจ้งเตือน</button>
+            </div>
+          </div>
           <ul id="events"></ul>
+          <p class="empty-note" id="events-empty" hidden>ยังไม่มีกิจกรรม</p>
         </div>
       </div>
     </section>
@@ -90,6 +102,17 @@
       </div>
     </section>
 
+    <section class="card sessions-card">
+      <h2>ประวัติการจอดรถ</h2>
+      <div class="table-wrap">
+        <table id="sessions-table" class="data-table">
+          <thead><tr><th>ทะเบียน</th><th>เข้า</th><th>ออก</th><th>ระยะเวลา</th><th>ภาพ</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="empty-note" id="sessions-empty" hidden>ยังไม่มีประวัติการจอด</p>
+    </section>
+
     <section class="card charts-card">
       <div class="charts-head">
         <h2>คุณภาพอากาศในโรงรถ</h2>
@@ -111,6 +134,8 @@
       </details>
     </section>
   </main>
+
+  <div class="toast" id="toast" role="alert" hidden></div>
 
   <script src="app.js"></script>
 </body>

@@ -4,11 +4,50 @@ const fmtDateTime = (ts) =>
   new Date(ts).toLocaleString('th-TH', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'numeric', year: '2-digit' });
 const val = (v, unit, digits = 1) => (v == null ? '–' : `${Number(v).toFixed(digits)}${unit}`);
 
-const api = (path, body) =>
-  fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
-    .then((r) => r.json());
+const fmtDuration = (ms) => {
+  const min = Math.floor(ms / 60000);
+  if (min < 1) return 'ไม่ถึง 1 นาที';
+  if (min < 60) return `${min} นาที`;
+  return `${Math.floor(min / 60)} ชม. ${min % 60} นาที`;
+};
+
+async function api(path, body) {
+  const r = await fetch(
+    path,
+    body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}
+  );
+  if (!r.ok) throw new Error(`${path} → ${r.status}`);
+  return r.json();
+}
+
+let toastTimer;
+function toast(message) {
+  const t = $('toast');
+  t.textContent = message;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 4000);
+}
+
+/** POST a command with the control disabled meanwhile. Returns false (and shows a toast) on failure. */
+async function command(control, path, body) {
+  control.disabled = true;
+  control.classList.add('busy');
+  try {
+    await api(path, body);
+    return true;
+  } catch (err) {
+    console.error(err);
+    toast('ส่งคำสั่งไม่สำเร็จ กรุณาลองใหม่');
+    return false;
+  } finally {
+    control.disabled = false;
+    control.classList.remove('busy');
+  }
+}
 
 let state = null;
+let sessionKey = null;
 
 // ---------- live state ----------
 
@@ -41,6 +80,13 @@ function render(s) {
   $('park-plate').textContent = s.parking.plate || '–';
   $('park-since').textContent = s.parking.since ? fmtDateTime(s.parking.since) : '–';
 
+  // Parking history changes when a car parks, leaves, or its plate is read late.
+  const key = `${s.parking.sessionId}|${s.parking.plate}|${s.parking.occupied}`;
+  if (key !== sessionKey) {
+    sessionKey = key;
+    loadSessions();
+  }
+
   // tiles
   $('v-temp').textContent = val(s.env.temp, '°C');
   $('v-hum').textContent = val(s.env.hum, '%');
@@ -62,13 +108,33 @@ function render(s) {
 
 // ---------- events ----------
 
+const MAX_EVENTS = 200;
 const events = new Map();
+const FILTERS = {
+  all: () => true,
+  door: (ev) => ev.type.startsWith('door_'), // door_open, door_close, door_cmd (feature 3 log)
+  alert: (ev) => ev.severity === 'critical',
+};
+let eventFilter = 'all';
+
+function addEvents(list) {
+  for (const ev of list) events.set(ev.id, ev);
+  if (events.size > MAX_EVENTS) {
+    const oldest = [...events.values()].sort((a, b) => a.ts - b.ts).slice(0, events.size - MAX_EVENTS);
+    for (const ev of oldest) events.delete(ev.id);
+  }
+  renderEvents();
+}
 
 function renderEvents() {
   const list = $('events');
   list.replaceChildren();
-  const sorted = [...events.values()].sort((a, b) => b.ts - a.ts).slice(0, 40);
-  for (const ev of sorted) {
+  const shown = [...events.values()]
+    .filter(FILTERS[eventFilter])
+    .sort((a, b) => b.ts - a.ts)
+    .slice(0, 40);
+  $('events-empty').hidden = shown.length > 0;
+  for (const ev of shown) {
     const li = document.createElement('li');
     li.className = ev.severity;
     const dot = document.createElement('span');
@@ -85,16 +151,56 @@ function renderEvents() {
       ai.textContent = `🤖 ${ev.ai_message}`;
       li.append(ai);
     }
-    if (ev.snapshot) {
-      const a = document.createElement('a');
-      a.className = 'snap';
-      a.href = `/snapshots/${encodeURIComponent(ev.snapshot)}`;
-      a.target = '_blank';
-      a.textContent = '📷 ดูภาพ';
-      li.append(a);
-    }
+    if (ev.snapshot) li.append(snapLink(ev.snapshot));
     list.append(li);
   }
+}
+
+for (const b of $('event-filter').children) {
+  b.onclick = () => {
+    eventFilter = b.dataset.filter;
+    for (const o of $('event-filter').children) o.classList.toggle('active', o === b);
+    renderEvents();
+  };
+}
+
+// ---------- parking history ----------
+
+function snapLink(file) {
+  const a = document.createElement('a');
+  a.className = 'snap';
+  a.href = `/snapshots/${encodeURIComponent(file)}`;
+  a.target = '_blank';
+  a.textContent = '📷 ดูภาพ';
+  return a;
+}
+
+async function loadSessions() {
+  let rows;
+  try {
+    rows = await api('/api/sessions?limit=20');
+  } catch (err) {
+    console.error(err);
+    return;
+  }
+  const body = $('sessions-table').tBodies[0];
+  body.replaceChildren();
+  for (const s of rows) {
+    const tr = body.insertRow();
+    const plate = tr.insertCell();
+    plate.textContent = s.plate || 'อ่านป้ายไม่ได้';
+    plate.classList.toggle('muted', !s.plate);
+    tr.insertCell().textContent = fmtDateTime(s.entered_at);
+    const left = tr.insertCell();
+    left.textContent = s.left_at ? fmtDateTime(s.left_at) : 'ยังจอดอยู่';
+    left.classList.toggle('now', !s.left_at);
+    tr.insertCell().textContent = fmtDuration((s.left_at ?? Date.now()) - s.entered_at);
+    const snap = tr.insertCell();
+    if (s.snapshot) snap.append(snapLink(s.snapshot));
+    else snap.textContent = '–';
+  }
+  $('sessions-table').hidden = rows.length === 0;
+  $('sessions-empty').hidden = rows.length > 0;
 }
 
 // ---------- camera (polls the frame written by vision.py) ----------
@@ -115,11 +221,14 @@ function refreshCamera() {
 
 // ---------- controls ----------
 
-$('btn-open').onclick = () => api('/api/door', { action: 'open' });
-$('btn-close').onclick = () => api('/api/door', { action: 'close' });
-$('btn-ack').onclick = () => api('/api/alarm/ack', {});
-$('armed').onchange = (e) => api('/api/alarm/arm', { armed: e.target.checked });
-for (const b of $('light-mode').children) b.onclick = () => api('/api/light', { mode: b.dataset.mode });
+$('btn-open').onclick = (e) => command(e.currentTarget, '/api/door', { action: 'open' });
+$('btn-close').onclick = (e) => command(e.currentTarget, '/api/door', { action: 'close' });
+$('btn-ack').onclick = (e) => command(e.currentTarget, '/api/alarm/ack', {});
+$('armed').onchange = async (e) => {
+  const box = e.currentTarget;
+  if (!(await command(box, '/api/alarm/arm', { armed: box.checked }))) box.checked = !box.checked;
+};
+for (const b of $('light-mode').children) b.onclick = () => command(b, '/api/light', { mode: b.dataset.mode });
 
 // ---------- history charts (small multiples, shared crosshair) ----------
 
@@ -283,8 +392,14 @@ function renderTable() {
 
 async function loadReadings() {
   $('charts').classList.add('loading');
-  readings = await api(`/api/readings?minutes=${rangeMin}`);
-  $('charts').classList.remove('loading');
+  try {
+    readings = await api(`/api/readings?minutes=${rangeMin}`);
+  } catch (err) {
+    console.error(err);
+    return; // keep the last charts; the connection banner explains why
+  } finally {
+    $('charts').classList.remove('loading');
+  }
   drawCharts();
   renderTable();
 }
@@ -307,21 +422,34 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawCharts
 
 // ---------- boot ----------
 
+const loadEvents = async () => addEvents(await api(`/api/events?limit=${MAX_EVENTS}`));
+
 (async () => {
-  render(await api('/api/state'));
-  for (const ev of await api('/api/events?limit=40')) events.set(ev.id, ev);
-  renderEvents();
+  render(await api('/api/state')); // also loads the parking history
+  await loadEvents();
   loadReadings();
 
   const es = new EventSource('/api/stream');
   es.addEventListener('state', (e) => render(JSON.parse(e.data)));
-  es.addEventListener('event', (e) => {
-    const ev = JSON.parse(e.data);
-    events.set(ev.id, ev);
-    renderEvents();
-  });
+  es.addEventListener('event', (e) => addEvents([JSON.parse(e.data)]));
+
+  // The browser reconnects by itself. Events sent while we were away are not replayed: fetch them.
+  let lost = false;
+  es.onerror = () => {
+    lost = true;
+    $('conn-banner').hidden = false;
+  };
+  es.onopen = () => {
+    if (!lost) return;
+    lost = false;
+    $('conn-banner').hidden = true;
+    loadEvents().catch(console.error);
+    loadReadings();
+    loadSessions();
+  };
 
   refreshCamera();
   setInterval(refreshCamera, 1000);
   setInterval(loadReadings, 30000);
+  setInterval(loadSessions, 60000); // keeps "ระยะเวลา" of the parked car current
 })();
