@@ -55,14 +55,65 @@ This guide builds the hardware one part at a time. You test each part before mov
 
 ---
 
-## 3. ESP32 pins to avoid (and why ours are fine)
+## 3. ESP32 pins: the EN / VP / VN side
+
+The ESP32 sits on one breadboard, so only **one row of pins** can be reached. Every signal uses the **EN / VP / VN side** of the DevKit. The sketches show that side with the USB connector at the bottom. `->` is an ESP32 output, `<-` is an ESP32 input, and `<->` is both.
+
+**38-pin ESP32 DevKitC**
+
+```
+ 3V3        ==  3V3 rail
+ EN             (reset, leave free)
+ VP  (36)       not used (input only)
+ VN  (39)       not used (input only)
+ 34        <-  MQ-2 AO       (via 10k/20k divider)
+ 35        <-  water level S
+ 32        ->  HC-SR04 TRIG
+ 33        <-  HC-SR04 ECHO  (via 1k/2k divider)
+ 25        <-> DHT22 DATA    (10k pull-up to 3V3)
+ 26        ->  relay IN               [optional]
+ 27             spare
+ 14        ->  SG90 signal            [optional]
+ 12             AVOID (strapping pin)
+ GND        ==  GND rail
+ 13        ->  WS2812B DIN   (via 330 ohm)
+ SD2            flash, never use
+ SD3            flash, never use
+ CMD            flash, never use
+ 5V         ==  5V rail
+    [ USB ]
+```
+
+**30-pin DOIT ESP32 DevKit V1**
+
+```
+ EN             (reset, leave free)
+ VP             not used (input only)
+ VN             not used (input only)
+ D34       <-  MQ-2 AO       (via 10k/20k divider)
+ D35       <-  water level S
+ D32       ->  HC-SR04 TRIG
+ D33       <-  HC-SR04 ECHO  (via 1k/2k divider)
+ D25       <-> DHT22 DATA    (10k pull-up to 3V3)
+ D26       ->  relay IN               [optional]
+ D27            spare
+ D14       ->  SG90 signal            [optional]
+ D12            AVOID (strapping pin)
+ D13       ->  WS2812B DIN   (via 330 ohm)
+ GND        ==  GND rail
+ VIN        ==  5V rail (5 V from USB)
+    [ USB ]     3V3 is on the OTHER side, see Step 1
+```
+
+**Pins to avoid, and why the chosen ones are fine**
 
 | Pins | Problem | In this project |
 |---|---|---|
-| ADC2: GPIO0, 2, 4, 12–15, 25–27 | `analogRead()` does not work while WiFi is on | Both analog sensors use **ADC1** (GPIO34, GPIO35). GPIO4/13/14/26 are used only as **digital** pins, which is fine. GPIO25 and GPIO27 are now free (spare). |
-| Strapping pins GPIO0, 2, 12, 15 | Their level at reset changes boot mode or flash voltage. A pulled pin can stop the board from booting or flashing. | Not used. (GPIO5 is also a strapping pin, but HC-SR04 TRIG is an input on the sensor side and does not pull it, so it is safe.) |
-| GPIO6–11 | Connected to the on-board flash | Never use them |
-| GPIO34–39 | Input only, no internal pull-ups | Used for analog inputs only (34, 35) |
+| ADC2: GPIO0, 2, 4, 12–15, 25–27 | `analogRead()` does not work while WiFi is on | Both analog sensors use **ADC1** (GPIO34, GPIO35). GPIO25 (DHT22), GPIO13, GPIO14 and GPIO26 are ADC2 pins but are used only as **digital** pins, which is fine. GPIO27 is spare. |
+| ADC1: GPIO32, 33 | none (ADC1 works with WiFi on) | Used as **digital** pins here (HC-SR04 TRIG and ECHO) |
+| Strapping pins GPIO0, 2, 12, 15 | Their level at reset changes boot mode or flash voltage. A pulled pin can stop the board from booting or flashing. | Not used. **GPIO12 is on this side of the board, so leave it empty.** If it is pulled high at boot, it sets the flash voltage wrong and the board won't boot. |
+| GPIO6–11 (SD2, SD3, CMD, …) | Connected to the on-board flash | Never use them |
+| GPIO34–39 (34, 35, VP = 36, VN = 39) | Input only, no internal pull-ups | 34 and 35 are used for analog inputs. VP (36) and VN (39) are not used. |
 
 ---
 
@@ -87,11 +138,21 @@ ESP32 DevKit powered by **USB**. Set up the breadboard like this:
 | From | To |
 |---|---|
 | ESP32 **3V3** | Rail A (+) → **3V3 rail** |
-| ESP32 **VIN / 5V** | Rail B (+) → **5V rail** (a separate rail, never joined to 3V3) |
+| ESP32 **5V** (38-pin) / **VIN** (30-pin) | Rail B (+) → **5V rail** (a separate rail, never joined to 3V3) |
 | ESP32 **GND** | Both (−) rails → **GND** |
 | External 5 V supply GND (when used) | **GND rail** (common ground) |
 
-**Extra parts:** none.
+**Which board do you have?**
+
+- **38-pin DevKitC:** 3V3, GND and 5V are all on the EN / VP / VN side, so everything works from that one side.
+- **30-pin DOIT DevKit V1:** this side only has **VIN** (5 V from USB) and **GND**. **3V3 is on the other side.** Fixes, in order of preference:
+  1. Put the ESP32 across **two breadboards pushed side by side**, or across the centre gap of a **wide breadboard**, so both rows of pins can be reached.
+  2. Run **one female-to-male jumper** from the 3V3 header pin to the 3V3 rail *before* pressing the board into the breadboard, or solder one wire to the 3V3 pin.
+  3. Feed the 3V3 rail from a small **AMS1117-3.3 regulator** powered from VIN (VIN → regulator IN, regulator GND → GND rail, regulator OUT → 3V3 rail).
+
+> **Do NOT power the DHT22 or the water level sensor from 5 V** to work around a missing 3V3. Their signal would then go above 3.3 V and can damage GPIO25 / GPIO35. Only the HC-SR04, MQ-2, WS2812B, servo and relay go on the 5V rail. The HC-SR04 and MQ-2 signals go through dividers.
+
+**Extra parts:** none on the 38-pin board. On the 30-pin board, you need a second breadboard, one F-M jumper, or an AMS1117-3.3 module.
 
 **Test it:** with USB plugged in, measure with the multimeter. The 3V3 rail should read about 3.3 V and the 5V rail about 4.7–5.0 V (relative to GND). Check that the 3V3 rail and the 5V rail are **not** shorted together.
 
@@ -102,11 +163,11 @@ ESP32 DevKit powered by **USB**. Set up the breadboard like this:
 | HC-SR04 pin | Connect to |
 |---|---|
 | VCC | **5V rail** |
-| TRIG | **GPIO5** |
-| ECHO | **1 kΩ** → node X → **GPIO18**. Node X → **2 kΩ** → GND |
+| TRIG | **GPIO32** |
+| ECHO | **1 kΩ** → node X → **GPIO33**. Node X → **2 kΩ** → GND |
 | GND | **GND rail** |
 
-The divider brings 5 V × 2k / (1k + 2k) down to about **3.3 V** at GPIO18.
+The divider brings 5 V × 2k / (1k + 2k) down to about **3.3 V** at GPIO33.
 
 **Extra parts:** 1 kΩ + 2 kΩ (or 1 kΩ + 2 × 1 kΩ in series).
 
@@ -136,8 +197,8 @@ Chain order: **LED 0 = green, LED 1 = yellow, LED 2 = red.**
 
 | DHT22 pin | Bare 4-pin sensor (grille facing you, left → right) | 3-pin module |
 |---|---|---|
-| VCC | pin 1 → **3V3 rail** | `+` → **3V3 rail** |
-| DATA | pin 2 → **GPIO4**, plus **10 kΩ from DATA to 3V3** | `out` → **GPIO4** (no extra resistor) |
+| VCC | pin 1 → **3V3 rail** (never 5 V) | `+` → **3V3 rail** (never 5 V) |
+| DATA | pin 2 → **GPIO25**, plus **10 kΩ from DATA to 3V3** | `out` → **GPIO25** (no extra resistor) |
 | NC | pin 3 → leave unconnected | n/a |
 | GND | pin 4 → **GND rail** | `−` → **GND rail** |
 
@@ -170,7 +231,7 @@ The divider brings 5 V × 20k / (10k + 20k) down to about **3.3 V** max at GPIO3
 
 | Sensor pin | Connect to |
 |---|---|
-| `+` | **3V3 rail** |
+| `+` | **3V3 rail** (never 5 V) |
 | `S` | **GPIO35** (ADC1) |
 | `−` | **GND rail** |
 
@@ -271,8 +332,8 @@ Use **one** of these.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| DHT22 reads `nan` | No pull-up on DATA (bare 4-pin sensor), wrong pin order, loose wire, wrong GPIO, or read faster than every 2 s | Add 10 kΩ DATA → 3V3, check the pinout (pin 1 VCC, 2 DATA, 4 GND), make sure DATA is on GPIO4, and reseat the wires |
-| Ultrasonic always `0` or `999` | No 5 V on VCC, TRIG/ECHO swapped, divider wired wrong (ECHO never reaches GPIO18), missing GND, or nothing within range | Check VCC = 5 V, TRIG = GPIO5, ECHO → 1 kΩ → GPIO18 with 2 kΩ to GND, and check the common GND. Aim at a flat surface 5–200 cm away. |
+| DHT22 reads `nan` | No pull-up on DATA (bare 4-pin sensor), wrong pin order, loose wire, wrong GPIO, or read faster than every 2 s | Add 10 kΩ DATA → 3V3, check the pinout (pin 1 VCC, 2 DATA, 4 GND), make sure DATA is on GPIO25, and reseat the wires |
+| Ultrasonic always `0` or `999` | No 5 V on VCC, TRIG/ECHO swapped, divider wired wrong (ECHO never reaches GPIO33), missing GND, or nothing within range | Check VCC = 5 V, TRIG = GPIO32, ECHO → 1 kΩ → GPIO33 with 2 kΩ to GND, and check the common GND. Aim at a flat surface 5–200 cm away. |
 | MQ-2 always `4095` | Divider missing or wrong, so AO above 3.3 V saturates the ADC. DO is wired instead of AO, or the divider's GND end is not connected. | Wire AO → 10 kΩ → GPIO34 with 20 kΩ to GND and measure ≤ 3.3 V at GPIO34. Use AO, not DO. Let it warm up 1–2 min. |
 | WS2812B flicker or wrong colours | Missing common GND, no 330 Ω or capacitor, long data wire at 3.3 V logic, DIN/DOUT reversed, or the colour order setting doesn't match the LEDs (WS2812B is usually GRB) | Keep a common GND, add 330 Ω and 470–1000 µF, keep the data wire short (or use a 74AHCT125 level shifter), follow the strip arrow, and check the colour-order setting in the firmware |
 | Servo jitter, or the ESP32 resets / prints "Brownout detector was triggered" | The servo current spike pulls the ESP32 5 V down, or there is no common ground | Power the servo from an external 5 V ≥ 2 A supply, connect its GND to the GND rail, and add 470 µF across the servo power |

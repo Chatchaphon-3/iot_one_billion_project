@@ -76,8 +76,7 @@ setInterval(() => {
 
   const lux = light === 'on' ? 320 : 12; // dark garage unless the ceiling light is on
   pub(vision, 'garage/gateway/lux', { lux });
-  const plate = car && t > 14 && t < 25 ? 'กข 2342' : null;
-  pub(vision, 'garage/gateway/vision', { person, car, plate, conf: plate ? 0.82 : null, fps: 6.5 });
+  pub(vision, 'garage/gateway/vision', { person, car, fps: 6.5 });
 }, 500);
 
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
