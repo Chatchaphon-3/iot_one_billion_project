@@ -11,7 +11,7 @@ For setup and usage see [README.md](README.md). For hardware see [docs/architect
 
 ## Features
 
-1. See the parked car on the dashboard: plate and photo
+1. See the parked car on the dashboard: live camera and a photo of the parking moment (plate reading was removed)
 2. Air quality in the garage on the dashboard: temperature, humidity, smoke
 3. Anti-theft alert, plus a log of every time the garage door opens or closes
 4. Parking LEDs that help you avoid hitting the wall (green / yellow / red)
@@ -44,9 +44,10 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 
 ## Software on the Pi
 
 - **Mosquitto**: MQTT broker on port 1883.
-- **`gateway/vision/vision.py`**: camera → YOLO (yolo11n, person/car) → EasyOCR plate reading (Thai + English, in `plate.py`). It also reads the BH1750 and writes `gateway/data/latest.jpg` for the dashboard.
+- **`gateway/vision/vision.py`**: camera → YOLO (yolo11n, person/car). It also reads the BH1750 and writes `gateway/data/latest.jpg` for the dashboard. No plate reading.
 - **`gateway/server/`**: Express (Node 20+), the main server. It runs the automation rules (`src/logic.js`), the live dashboard (`public/`, Server-Sent Events), SQLite (events, parking sessions, settings), InfluxDB 2.x (sensor time series, `src/tsdb.js`, falls back to SQLite if not configured) and Gemini (`src/gemini.js`, Thai anomaly analysis with the snapshot).
-- **`gateway/vision/evaluate.py`**: offline FPS and accuracy test, with success/failure images for the evaluation part of the rubric.
+- **`gateway/vision/evaluate.py` + `plate.py`**: offline FPS and plate-OCR accuracy test, left over from the removed plate reader. It needs `pip install easyocr pillow`. For rubric 9 it could be changed to measure person/car detection accuracy instead.
+- **`docs/pi-setup.md`**: step-by-step Raspberry Pi setup (written by Jirayut).
 
 ## MQTT topics
 
@@ -57,7 +58,7 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 
 | `garage/sensor/door` | ESP32 → server | door state = **servo position** (there is no door sensor) |
 | `garage/sensor/actuators` | ESP32 → server | `{door, light}` |
 | `garage/sensor/status` | ESP32 → server | online/offline (LWT) |
-| `garage/gateway/vision` | vision.py → server | `{person, car, plate, conf, fps}` |
+| `garage/gateway/vision` | vision.py → server | `{person, car, fps}` |
 | `garage/gateway/lux` | vision.py → server | BH1750 lux |
 | `garage/gateway/status` | vision.py → server | online/offline (LWT) |
 | `garage/cmd/door` | server → ESP32 | open / close |
@@ -72,7 +73,7 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 
 - **Removed the exhaust fan** (crossed out in the original plan).
 - **Added InfluxDB** because rubric item 12 asks for a *time-series* DB. SQLite is kept for events and sessions.
 - **The parking LEDs run locally on the ESP32** so they react instantly even when offline. The server decides parked/empty from the distance (under `PARKED_CM` for 3 s).
-- **Plate reading:** no dedicated plate model by default; OCR runs on the lower 60% of the car box. Passing `--plate-model` with a YOLO plate detector improves accuracy.
+- **Licence-plate reading removed** (Jirayut, commit 67e8666): `vision.py` only detects people and cars. The server and dashboard still accept an optional `plate` field, so the ทะเบียน row just shows "–".
 - **Gemini model** comes from `GEMINI_MODEL` in `.env` (default `gemini-2.5-flash`). Without a key, alerts still work with template messages.
 - **The dashboard UI is in Thai**, to match the mockup.
 
@@ -84,9 +85,9 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 
 | 2 | ≥ 1 I2C | BH1750 on the Pi |
 | 3 / 4 | ≥ 2 sensors on the sensor node / ≥ 2 on the gateway | 4 on the ESP32 / BH1750 + camera on the Pi |
 | 5 | ≥ 1 actuator (motor, pump) | SG90 servo (motor), relay, LEDs |
-| 6–7 | camera, CV/OCR, AI service | YOLO + EasyOCR, Gemini |
-| 8 | image output changes system behaviour | plate → parking log, person → ceiling light and intrusion alert |
-| 9 | quantitative + qualitative evaluation | `evaluate.py` (needs a labelled photo set) |
+| 6–7 | camera, CV/object detection, AI service | YOLO person/car detection, Gemini |
+| 8 | image output changes system behaviour | car → parking session + snapshot, person → ceiling light and intrusion alert |
+| 9 | quantitative + qualitative evaluation | FPS is live on the dashboard; accuracy needs a labelled photo set (`evaluate.py` currently scores plates, so adapt it to person/car) |
 | 10 | MQTT, ≥ 3 topics with explained purposes | 10 topics, table above |
 | 11 | on-prem server | Express on the Pi |
 | 12 | time-series DB | InfluxDB |
@@ -95,22 +96,21 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 
 
 ## Status
 
-**Tested on a laptop with the simulator** (`npm run simulate` plus `MQTT_EMBEDDED=true`): parking with the plate, the auto light, door commands, smoke alerts, the camera intrusion alert and acknowledging it, the history charts, and the InfluxDB write/query path (against a mocked database).
+**Tested on a laptop with the simulator** (`npm run simulate` plus `MQTT_EMBEDDED=true`): parking detection, the auto light, door commands, smoke alerts, the camera intrusion alert and acknowledging it, the history charts, and the InfluxDB write/query path (against a mocked database).
 
 **Not tested yet:**
 - The ESP32 firmware hasn't been compiled. Libraries: PubSubClient, ArduinoJson v7, DHT sensor library, Adafruit NeoPixel, ESP32Servo.
-- `vision.py` and `evaluate.py` haven't run on real hardware, because PyTorch isn't installed on the dev laptop. Only the plate-text parsing was unit-tested.
+- `vision.py` hasn't run on real hardware, because PyTorch isn't installed on the dev laptop.
 - Nothing has been tested on the Pi yet.
 
 ## Open items
 
-- [ ] **Push to GitHub:** `origin` = https://github.com/Chatchaphon-3/iot_one_billion_project.git. One local commit on `main`, not pushed yet.
-  - Waiting on `gh auth login` + `gh auth setup-git`, and the account `Peerav` needs collaborator access to the repo.
+- [ ] **GitHub:** `origin` = https://github.com/Chatchaphon-3/iot_one_billion_project.git. The first commit and Jirayut's changes are on GitHub and merged locally. Pushing the local commits (pin remap, context.md) needs `gh auth login` + `gh auth setup-git`, and the account `Peerav` needs collaborator access.
   - The repo has `http.sslBackend=schannel` set locally, because the network's SSL inspection breaks git's default certificate list.
 - [ ] Confirm the SG90 servo and relay are bought. The diagram still marks them "optional / not available yet", and the servo is the "motor" for rubric item 5.
 - [ ] Wire and test each part following `docs/wiring.md`. Tune `PARKED_CM`, `SMOKE_THRESHOLD`, `LUX_DARK`, `YELLOW_CM` and `RED_CM` on the real model.
 - [ ] Install InfluxDB on the Pi, get a Gemini API key, and fill in `gateway/server/.env`.
-- [ ] Collect 30–50 labelled photos → run `evaluate.py` → put the results on the evaluation slides.
+- [ ] Rubric 9 evaluation: collect labelled photos (person / car / empty), measure detection accuracy and FPS, and pick success/failure examples for the slides.
 - [ ] Slides: objectives + 2–3 SDGs, architecture, inputs/outputs, strengths and limitations, comparison with commercial products.
 - [ ] Record the ~5 min video.
 
