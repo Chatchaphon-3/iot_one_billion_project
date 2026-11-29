@@ -6,6 +6,7 @@ import mqtt from 'mqtt';
 import { config, TOPICS } from './config.js';
 import { store } from './db.js';
 import * as logic from './logic.js';
+import { visionFrame, startFramePoller } from './vision.js';
 import { readingsSince } from './tsdb.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -57,6 +58,10 @@ client.on('message', (topic, buf) => {
   }
 });
 
+// ---------- camera stills (pulled from the vision service, kept in memory) ----------
+
+startFramePoller();
+
 // ---------- HTTP ----------
 
 const app = express();
@@ -74,9 +79,17 @@ if (config.auth.user) {
 
 app.use(express.static(path.join(here, '..', 'public')));
 app.use('/snapshots', express.static(path.join(config.dataDir, 'snapshots')));
+// The last still the vision service handed us. The dashboard normally plays the
+// MJPEG stream instead; this is the fallback and a way to grab a single frame.
 app.get('/camera/latest.jpg', (req, res) => {
-  res.set('Cache-Control', 'no-store');
-  res.sendFile(path.join(config.dataDir, 'latest.jpg'), (err) => err && res.status(404).end());
+  const jpeg = visionFrame.jpeg();
+  if (!jpeg) return res.status(404).end();
+  res.set({ 'Cache-Control': 'no-store', 'Content-Type': 'image/jpeg' }).send(jpeg);
+});
+
+// Where the browser should open the live stream (see public/app.js).
+app.get('/api/config', (req, res) => {
+  res.json({ visionPort: config.vision.port, visionStreamUrl: config.vision.publicUrl });
 });
 
 app.get('/api/state', (req, res) => res.json(logic.state));

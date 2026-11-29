@@ -13,10 +13,10 @@ iot/
 │   └── config.h            WiFi, MQTT host, pins, thresholds, optional parts
 ├── gateway/                runs on the Raspberry Pi 5
 │   ├── server/             Express server + dashboard (Node.js)
-│   ├── vision/             camera → YOLO (person/car), BH1750 (Python)
+│   ├── vision/             camera → YOLO (person/car), MJPEG stream, BH1750 (Python)
 │   ├── mosquitto/          broker config
 │   ├── systemd/            auto-start services
-│   └── data/               created at runtime: garage.db, latest.jpg, snapshots/
+│   └── data/               created at runtime: garage.db, snapshots/ (no shared image file)
 └── docs/
 ```
 
@@ -24,7 +24,7 @@ iot/
 
 | # | Feature | How |
 |---|---------|-----|
-| 1 | See the parked car on the dashboard (photo + parking session) | `vision.py` detects the car and writes `latest.jpg`; the server opens a parking session when the ultrasonic distance settles below `PARKED_CM` and copies the frame into `snapshots/` |
+| 1 | See the parked car on the dashboard (live video + photo + parking session) | `vision.py` streams annotated MJPEG to the browser and publishes `{person,car}` on MQTT; when the ultrasonic distance settles below `PARKED_CM` the server pulls the current frame from `vision.py` and saves it in `snapshots/` |
 | 2 | Garage air quality on the dashboard (humidity, temperature, smoke) | DHT22 + MQ-2 → `garage/sensor/env` → InfluxDB/SQLite → live tiles + history charts |
 | 3 | Anti-theft alert, garage open/close log | every door open/close is logged in กิจกรรมล่าสุด. If **ระบบกันขโมย** is on and the camera sees a person, the dashboard shows a red alert, a snapshot is saved and Gemini analyses the frame |
 | 4 | LEDs that help you park without hitting the wall | runs locally on the ESP32: green > 15 cm, yellow 6–15 cm, blinking red < 6 cm (`config.h`) |
@@ -58,6 +58,29 @@ npm run simulate              # in a second terminal: fake ESP32 + camera
 
 The simulator drives a car in and out every minute. Type `s` + Enter for a smoke spike, or `p` to toggle "person seen" (turn ระบบกันขโมย on first to get the intrusion alert).
 
+The simulator does not produce video, so the camera card shows "ไม่มีภาพจากกล้อง". To see a live picture without torch installed, run the vision service with detection off:
+
+```bash
+cd gateway/vision
+python3 -m venv .venv && .venv/bin/pip install fastapi uvicorn opencv-python-headless paho-mqtt
+.venv/bin/python vision.py --camera 0 --model none --no-bh1750   # http://localhost:8000
+```
+
+## Live video (vision → browser)
+
+The vision service is a small **FastAPI** app on port 8000. It is the only thing that touches the camera:
+
+| Endpoint | What it is |
+|---|---|
+| `GET :8000/stream` | MJPEG (`multipart/x-mixed-replace`) of the annotated frames — the dashboard plays this in an `<img>` tag, so the Express server is not in the video path |
+| `GET :8000/snapshot.jpg` | The latest annotated frame; the Express server polls it and writes it to `data/snapshots/` when an event needs a photo |
+| `GET :8000/health` | `{"person":false,"car":false,"fps":6.5,"camera":true,"uptime_s":42}` |
+| `GET :8000/` | A bare page showing the stream (quick check on the Pi) |
+
+Nothing is written to disk by the vision service any more; there is no shared `latest.jpg`. The server needs `VISION_URL` (default `http://127.0.0.1:8000`) and the browser needs to reach port 8000 on the Pi — that is `http://<pi-ip>:8000/stream` unless you set `VISION_PUBLIC_URL`.
+
+If the stream cannot be opened (wrong port, firewall, camera service down) the dashboard falls back to polling `GET /camera/latest.jpg` once a second, which serves the last still the server received.
+
 ## Raspberry Pi 5 setup
 
 ```bash
@@ -84,7 +107,7 @@ python3 -m venv .venv --system-site-packages     # system-site-packages lets pic
 .venv/bin/python vision.py --camera 0            # or --camera picam
 ```
 
-The first run downloads `yolo11n.pt` (~6 MB, needs internet).
+The first run downloads `yolo11n.pt` (~6 MB, needs internet). The service listens on **:8000** for the video stream — see [Live video](#live-video-vision--browser).
 
 Auto-start on boot: copy `gateway/systemd/*.service` to `/etc/systemd/system/`, fix the paths/user, then `sudo systemctl enable --now garage-server garage-vision`.
 
@@ -107,8 +130,28 @@ Get a Gemini API key at https://aistudio.google.com/apikey. Without one, alerts 
 | `SMOKE_THRESHOLD`, `WATER_THRESHOLD`, `TEMP_HIGH_C` | `.env` | dashboard alerts and Gemini analysis. Check your raw MQ-2 value in clean air first |
 | `LUX_DARK`, `LIGHT_TIMEOUT_S` | `.env` | auto ceiling light |
 | `--imgsz`, `--conf` | `vision.py` | speed vs accuracy on the Pi |
+| `--stream-width`, `--jpeg-quality`, `--max-fps` | `vision.py` | video bandwidth (default 960 px, q72, 15 fps) |
+| `--model` | `vision.py` | `yolo11n.pt` by default; `.onnx` exports are supported |
 
 If detection is slow, lower `--imgsz` (320) or raise `--conf`. If the camera sees the car only at an angle, mount it facing the parking spot.
+
+### Changing the model
+
+`--model` accepts any Ultralytics weights or export, so trying another one is a flag, not a code change:
+
+```bash
+python vision.py --camera 0 --model yolov8n.pt        # same size class as 11n
+python vision.py --camera 0 --model yolo11n.onnx      # ONNX runtime, faster on a Pi CPU
+python vision.py --camera 0 --model none              # no detection: stream only (no torch needed)
+```
+
+To use ONNX, export once on a laptop (needs torch + internet), copy the file next to `vision.py` on the Pi, and `pip install onnxruntime` there:
+
+```bash
+yolo export model=yolo11n.pt format=onnx imgsz=320 simplify=True
+```
+
+A **toy car** is not a COCO class: the detector was trained on real cars, so a small plastic car often scores below the threshold. Options, cheapest first: lower `--conf 0.25`, move the camera closer (the toy fills more of the frame), or fine-tune YOLO on ~50–100 photos of your own car/person and pass the result as `--model best.pt`.
 
 ## Evaluation (rubric 9)
 

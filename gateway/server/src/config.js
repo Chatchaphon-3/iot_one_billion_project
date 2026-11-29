@@ -16,6 +16,16 @@ export const config = {
 
   dataDir: path.resolve(here, '..', process.env.DATA_DIR || '../data'),
 
+  // Vision service (Python/FastAPI). `url` is how the server reaches it (same Pi);
+  // `publicUrl` is how the browser reaches it, when that differs from
+  // http://<dashboard-host>:<port>.
+  vision: {
+    url: (process.env.VISION_URL || 'http://127.0.0.1:8000').replace(/\/$/, ''),
+    publicUrl: (process.env.VISION_PUBLIC_URL || '').replace(/\/$/, ''),
+    port: num('VISION_PORT', 8000),
+    frameMs: num('VISION_FRAME_MS', 1000),
+  },
+
   gemini: {
     apiKey: process.env.GEMINI_API_KEY || '',
     model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',

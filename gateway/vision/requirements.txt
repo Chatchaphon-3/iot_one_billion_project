@@ -1,9 +1,15 @@
-# Live vision service (vision.py): camera -> YOLO person/car + BH1750
+# Live vision service (vision.py): camera -> YOLO person/car + BH1750, MJPEG over FastAPI
 ultralytics>=8.3
 opencv-python-headless>=4.9
+fastapi>=0.115
+uvicorn>=0.30
 paho-mqtt>=2.0
 smbus2>=0.5      # BH1750 over I2C (Raspberry Pi only)
 # Pi Camera users: install picamera2 from apt instead (sudo apt install python3-picamera2)
+
+# Optional: use a YOLO .onnx export instead of .pt (noticeably faster on the Pi CPU).
+# Export on a laptop, copy the .onnx next to vision.py, then run with --model yolo11n.onnx
+# onnxruntime>=1.18
 
 # Optional: only needed for the offline evaluation of the (removed) plate reader,
 # i.e. plate.py / evaluate.py. Not required by vision.py any more.

@@ -1,38 +1,64 @@
 """Gateway vision service (Raspberry Pi 5).
 
-- Camera -> YOLO (person / car)
-- BH1750 light sensor over I2C
-- Publishes to MQTT:  garage/gateway/vision, garage/gateway/lux, garage/gateway/status
-- Writes DATA_DIR/latest.jpg for the dashboard (the server copies it into snapshots on events)
+Camera -> YOLO (person / car) -> annotated JPEG, served over HTTP by FastAPI:
+
+    GET /stream        MJPEG (multipart/x-mixed-replace), the live view for the dashboard
+    GET /snapshot.jpg  the latest annotated frame (the Express server saves it on events)
+    GET /health        fps + what is detected right now
+    GET /              a plain page showing /stream (handy for a quick check on the Pi)
+
+Detection state still goes to MQTT, which stays the control channel:
+
+    garage/gateway/vision  {"person":false,"car":true,"fps":6.5}
+    garage/gateway/lux     {"lux":35.2}
+    garage/gateway/status  online / offline (LWT)
+
+Nothing is written to disk any more: the Express server pulls /snapshot.jpg when it
+needs a photo for an event, and the dashboard plays /stream directly.
 
 Run:  python vision.py --camera 0            (USB webcam)
       python vision.py --camera picam        (Pi Camera via picamera2)
       python vision.py --camera video.mp4    (recorded clip, for testing)
+      python vision.py --camera 0 --model none   (no YOLO: stream only, no torch needed)
+
+Model: `--model` takes any Ultralytics weights or export (yolo11n.pt, yolov8n.pt,
+yolo11n.onnx, ...). `--model none` skips detection entirely.
 """
 import argparse
 import json
 import os
+import sys
 import threading
 import time
-from pathlib import Path
 
 import cv2
 import paho.mqtt.client as mqtt
-from ultralytics import YOLO
+import uvicorn
+from fastapi import FastAPI, Response
+from fastapi.responses import HTMLResponse, StreamingResponse
 
-HERE = Path(__file__).resolve().parent
 PERSON, VEHICLES = 0, {2, 3, 5, 7}  # COCO: person; car, motorcycle, bus, truck
+BOUNDARY = "frame"
+NO_FRAME_TIMEOUT = 5.0  # no new frame for this long => the camera is stuck
 
 
 def parse_args():
     p = argparse.ArgumentParser()
+    p.add_argument("--host", default=os.getenv("VISION_HOST", "0.0.0.0"),
+                   help="listen address for the stream (0.0.0.0 so the phone can reach it)")
+    p.add_argument("--port", type=int, default=int(os.getenv("VISION_PORT", "8000")))
     p.add_argument("--mqtt-host", default=os.getenv("MQTT_HOST", "localhost"))
     p.add_argument("--mqtt-port", type=int, default=int(os.getenv("MQTT_PORT", "1883")))
     p.add_argument("--camera", default=os.getenv("CAMERA", "0"))
-    p.add_argument("--model", default=os.getenv("YOLO_MODEL", "yolo11n.pt"))
-    p.add_argument("--imgsz", type=int, default=int(os.getenv("IMGSZ", "416")))
+    p.add_argument("--model", default=os.getenv("YOLO_MODEL", "yolo11n.pt"),
+                   help="Ultralytics weights/export, or 'none' to skip detection")
+    p.add_argument("--imgsz", type=int, default=int(os.getenv("IMGSZ", "320")))
     p.add_argument("--conf", type=float, default=float(os.getenv("CONF", "0.4")))
-    p.add_argument("--data-dir", default=os.getenv("DATA_DIR", str(HERE.parent / "data")))
+    p.add_argument("--stream-width", type=int, default=int(os.getenv("STREAM_WIDTH", "960")),
+                   help="downscale the stream to this width (0 = keep the camera size)")
+    p.add_argument("--jpeg-quality", type=int, default=int(os.getenv("JPEG_QUALITY", "72")))
+    p.add_argument("--max-fps", type=float, default=float(os.getenv("VISION_MAX_FPS", "15")),
+                   help="cap the frame rate (bandwidth/CPU); detection is usually slower already")
     p.add_argument("--no-bh1750", action="store_true", help="skip the I2C light sensor")
     return p.parse_args()
 
@@ -67,6 +93,50 @@ class Camera:
         return frame if ok else None
 
 
+# ---------- detection ----------
+
+class Detector:
+    """Thin YOLO wrapper. `--model none` keeps the stream working without torch."""
+
+    def __init__(self, model, imgsz, conf):
+        self.imgsz, self.conf, self.model = imgsz, conf, None
+        if model and model.lower() != "none":
+            from ultralytics import YOLO
+
+            self.model = YOLO(model)
+
+    def detect(self, frame):
+        """Returns (persons, cars, seconds). Each box is ((x1,y1,x2,y2), conf)."""
+        if self.model is None:
+            return [], [], 0.0
+        t0 = time.time()
+        det = self.model.predict(frame, imgsz=self.imgsz, conf=self.conf,
+                                 classes=[PERSON, *VEHICLES], verbose=False)[0]
+        elapsed = time.time() - t0
+        persons, cars = [], []
+        for b in det.boxes:
+            cls, xyxy = int(b.cls), b.xyxy[0].tolist()
+            (persons if cls == PERSON else cars).append((xyxy, float(b.conf)))
+        return persons, cars, elapsed
+
+
+def annotate(frame, persons, cars, fps, width, quality):
+    """Draw the boxes and the fps counter, then encode one JPEG."""
+    vis = frame.copy()
+    for boxes, color, label in ((cars, (60, 200, 60), "car"), (persons, (40, 40, 230), "person")):
+        for (x1, y1, x2, y2), conf in boxes:
+            cv2.rectangle(vis, (int(x1), int(y1)), (int(x2), int(y2)), color, 2)
+            cv2.putText(vis, f"{label} {conf:.2f}", (int(x1), int(y1) - 6),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
+    cv2.putText(vis, f"{fps:.1f} fps", (10, vis.shape[0] - 12),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+    if width and vis.shape[1] > width:  # smaller frames = much less WiFi traffic
+        height = round(vis.shape[0] * width / vis.shape[1])
+        vis = cv2.resize(vis, (width, height), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", vis, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    return buf.tobytes() if ok else None
+
+
 # ---------- BH1750 (I2C, address 0x23, SDA=GPIO2 pin 3, SCL=GPIO3 pin 5) ----------
 
 def bh1750_loop(client, stop):
@@ -96,77 +166,154 @@ def bh1750_loop(client, stop):
         stop.wait(2)
 
 
-def main():
-    args = parse_args()
-    data_dir = Path(args.data_dir)
-    data_dir.mkdir(parents=True, exist_ok=True)
-    latest = data_dir / "latest.jpg"
+# ---------- service ----------
 
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="garage-vision")
-    client.will_set("garage/gateway/status", "offline", retain=True)
-    client.on_connect = lambda c, *_: c.publish("garage/gateway/status", "online", retain=True)
-    client.connect_async(args.mqtt_host, args.mqtt_port)
-    client.loop_start()
+class VisionService:
+    def __init__(self, args):
+        self.args = args
+        self.cam = Camera(args.camera)
+        self.detector = Detector(args.model, args.imgsz, args.conf)
+        self.stop = threading.Event()
+        self.cond = threading.Condition()
+        self.state = {"person": False, "car": False, "fps": 0.0}
+        self._jpeg = None
+        self._seq = 0
+        self._frame_ts = 0.0
 
-    stop = threading.Event()
-    if not args.no_bh1750:
-        threading.Thread(target=bh1750_loop, args=(client, stop), daemon=True).start()
+        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="garage-vision")
+        self.client.will_set("garage/gateway/status", "offline", retain=True)
+        self.client.on_connect = lambda c, *_: c.publish("garage/gateway/status", "online", retain=True)
+        self.client.connect_async(args.mqtt_host, args.mqtt_port)
+        self.client.loop_start()
 
-    print("[vision] loading models...")
-    model = YOLO(args.model)
-    cam = Camera(args.camera)
-    print("[vision] running")
+    # -- lifecycle
 
-    fps = 0.0
-    last_jpg = last_pub = 0.0
-    prev = None
-    try:
-        while True:
-            frame = cam.read()
+    def start(self):
+        if not self.args.no_bh1750:
+            threading.Thread(target=bh1750_loop, args=(self.client, self.stop), daemon=True).start()
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def shutdown(self):
+        self.stop.set()
+        with self.cond:
+            self.cond.notify_all()
+        self.client.publish("garage/gateway/status", "offline", retain=True)
+        self.client.loop_stop()
+
+    def _loop(self):
+        fps, last_pub = 0.0, 0.0
+        prev = None
+        min_interval = 1.0 / self.args.max_fps if self.args.max_fps > 0 else 0.0
+        while not self.stop.is_set():
+            started = time.time()
+            frame = self.cam.read()
             if frame is None:
                 time.sleep(0.1)
                 continue
-            t0 = time.time()
-            det = model.predict(frame, imgsz=args.imgsz, conf=args.conf,
-                                classes=[PERSON, *VEHICLES], verbose=False)[0]
-            dt = time.time() - t0
-            fps = 1 / dt if fps == 0 else 0.9 * fps + 0.1 / max(dt, 1e-6)
 
-            persons, cars = [], []
-            for b in det.boxes:
-                cls, xyxy = int(b.cls), b.xyxy[0].tolist()
-                (persons if cls == PERSON else cars).append((xyxy, float(b.conf)))
+            persons, cars, elapsed = self.detector.detect(frame)
+            if elapsed > 0:
+                fps = 1 / elapsed if fps == 0 else 0.9 * fps + 0.1 / max(elapsed, 1e-6)
 
+            jpeg = annotate(frame, persons, cars, fps, self.args.stream_width, self.args.jpeg_quality)
             now = time.time()
+            if jpeg:
+                with self.cond:
+                    self._jpeg, self._seq, self._frame_ts = jpeg, self._seq + 1, now
+                    self.cond.notify_all()
 
-            # annotated frame for the dashboard, ~2 per second
-            if now - last_jpg > 0.5:
-                vis = frame.copy()
-                for (x1, y1, x2, y2), c in cars:
-                    cv2.rectangle(vis, (int(x1), int(y1)), (int(x2), int(y2)), (60, 200, 60), 2)
-                    cv2.putText(vis, f"car {c:.2f}", (int(x1), int(y1) - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (60, 200, 60), 2)
-                for (x1, y1, x2, y2), c in persons:
-                    cv2.rectangle(vis, (int(x1), int(y1)), (int(x2), int(y2)), (40, 40, 230), 2)
-                    cv2.putText(vis, f"person {c:.2f}", (int(x1), int(y1) - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (40, 40, 230), 2)
-                cv2.putText(vis, f"{fps:.1f} fps", (10, vis.shape[0] - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
-                tmp = data_dir / "latest.tmp.jpg"
-                cv2.imwrite(str(tmp), vis, [cv2.IMWRITE_JPEG_QUALITY, 80])
-                try:
-                    os.replace(tmp, latest)
-                except PermissionError:  # Windows: file is being served right now
-                    pass
-                last_jpg = now
+            self.state = {"person": bool(persons), "car": bool(cars), "fps": round(fps, 1)}
+            key = {"person": self.state["person"], "car": self.state["car"]}
+            if key != prev or now - last_pub > 1:  # change, and a heartbeat every second
+                self.client.publish("garage/gateway/vision", json.dumps(self.state, ensure_ascii=False))
+                prev, last_pub = key, now
 
-            state = {"person": bool(persons), "car": bool(cars)}
-            if state != prev or now - last_pub > 1:
-                client.publish("garage/gateway/vision", json.dumps({**state, "fps": round(fps, 1)}, ensure_ascii=False))
-                prev, last_pub = state, now
-    except KeyboardInterrupt:
-        pass
+            # A file source (or a fast camera) would otherwise spin the loop, so cap it.
+            if min_interval:
+                self.stop.wait(max(0.0, min_interval - (time.time() - started)))
+
+    # -- frame access
+
+    def frame(self):
+        with self.cond:
+            return self._jpeg
+
+    def alive(self):
+        return self._jpeg is not None and time.time() - self._frame_ts < NO_FRAME_TIMEOUT
+
+    def mjpeg(self):
+        """Yields multipart chunks; one caller (browser) per generator."""
+        last = -1
+        while not self.stop.is_set():
+            with self.cond:
+                if self._seq == last:
+                    self.cond.wait(1.0)
+                if self._seq == last:  # nothing new in the last second
+                    if not self.alive():
+                        return  # camera stuck: end the response, the browser retries
+                    continue
+                last, jpeg = self._seq, self._jpeg
+            if not jpeg:
+                return
+            yield (b"--" + BOUNDARY.encode() + b"\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                   + str(len(jpeg)).encode() + b"\r\n\r\n" + jpeg + b"\r\n")
+
+
+service: VisionService | None = None
+started_at = 0.0
+
+app = FastAPI(title="garage-vision", docs_url=None, redoc_url=None)
+
+
+@app.get("/stream")
+def stream():
+    if service is None or service.frame() is None:
+        return Response("camera not ready", status_code=503)
+    return StreamingResponse(
+        service.mjpeg(),
+        media_type=f"multipart/x-mixed-replace; boundary={BOUNDARY}",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/snapshot.jpg")
+def snapshot():
+    jpeg = service.frame() if service else None
+    if not jpeg:
+        return Response("camera not ready", status_code=503)
+    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/health")
+def health():
+    state = dict(service.state) if service else {}
+    state["camera"] = bool(service and service.alive())
+    state["uptime_s"] = round(time.time() - started_at, 1) if started_at else 0
+    return state
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    # A five-line page: open http://<pi>:8000 to check the camera without the dashboard.
+    return ('<!doctype html><meta charset="utf-8"><title>garage vision</title>'
+            '<body style="margin:0;background:#111;color:#999;font:14px system-ui">'
+            '<img src="/stream" style="width:100%;display:block">'
+            '<p style="padding:8px">/stream · /snapshot.jpg · /health</p>')
+
+
+def main():
+    global service, started_at
+    sys.stdout.reconfigure(line_buffering=True)  # so journalctl shows the prints at once
+    args = parse_args()
+    print(f"[vision] camera={args.camera} model={args.model} imgsz={args.imgsz}")
+    service = VisionService(args)
+    service.start()
+    started_at = time.time()
+    print(f"[vision] streaming on http://{args.host}:{args.port}/stream")
+    try:
+        uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     finally:
-        stop.set()
-        client.publish("garage/gateway/status", "offline", retain=True)
-        client.loop_stop()
+        service.shutdown()
 
 
 if __name__ == "__main__":

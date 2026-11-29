@@ -20,7 +20,7 @@ The simulator loops every ~60 s: the garage is empty, a car drives in, parks, th
 - `s`: smoke spike, which raises a smoke alert and the red banner.
 - `p`: a person is seen. If anti-theft is armed, this raises an intrusion alert.
 
-The simulator does not write a camera image, so the camera view stays empty. Drop any JPEG at `gateway/data/latest.jpg` to see one.
+The simulator does not produce video, so the camera card shows "ไม่มีภาพจากกล้อง". Start the vision service to get a picture — `python vision.py --camera 0 --model none` needs no torch and is enough to test the video path.
 
 ## InfluxDB (sensor history)
 
@@ -72,8 +72,9 @@ These credentials are for local development only. On the Pi, use a real password
 | `src/db.js` | SQLite: events, parking sessions, settings, reading backup. |
 | `src/tsdb.js` | Sensor history: InfluxDB when `INFLUX_URL` and `INFLUX_TOKEN` are set, otherwise SQLite. |
 | `src/gemini.js` | Thai analysis of alerts, attached to the event later. |
+| `src/vision.js` | Polls `VISION_URL/snapshot.jpg` once a second into memory; `logic.js snapshot()` copies that buffer into `snapshots/`. |
 | `src/config.js` | `.env` values, thresholds, MQTT topic names. |
-| `../data/` | `latest.jpg` from the camera, `snapshots/`, `garage.db`. Not in git. |
+| `../data/` | Server-owned: `snapshots/` (photos saved on events), `garage.db`. The vision service writes nothing here any more. Not in git. |
 
 ## Conventions
 
@@ -93,7 +94,8 @@ These credentials are for local development only. On the Pi, use a real password
 | `GET /api/events?limit=30` | Latest events, newest first. Array of [Event](#event). |
 | `GET /api/sessions?limit=20` | Parking history, newest first. Array of [Session](#session). Shown in the "ประวัติการจอดรถ" card. |
 | `GET /api/readings?minutes=60` | Sensor history, oldest first, about 120 averaged points. Array of [Reading](#reading). Max 7 days. |
-| `GET /camera/latest.jpg` | The latest camera frame, refreshed by the vision service. `404` when there is none. Add `?t=<Date.now()>` to avoid caching. |
+| `GET /api/config` | `{ visionPort, visionStreamUrl }` — where the browser should open the live MJPEG stream. |
+| `GET /camera/latest.jpg` | The last still the server pulled from the vision service. `404` until the first frame arrives. Used as the dashboard's fallback view; add `?t=<Date.now()>` to avoid caching. |
 | `GET /snapshots/<file>` | A saved photo. `<file>` comes from `event.snapshot` or `session.snapshot`. |
 
 ### Commands
@@ -201,3 +203,25 @@ So check with `v == null` (catches both) and format numbers yourself with `toFix
 ## Changing the backend
 
 If the frontend needs something the API doesn't give (a type filter on events, thresholds, door log paging...), add the route in `src/index.js` next to the others and the query in `src/db.js`. Keep the MQTT topic names in sync with `src/config.js` `TOPICS`, the firmware and `vision.py`.
+
+
+## Vision service contract
+
+The camera belongs to `gateway/vision/vision.py` (FastAPI, port 8000), not to this server:
+
+| Endpoint | Used by |
+|---|---|
+| `GET /stream` | The browser, directly (`<img src="http://<pi>:8000/stream">`). MJPEG, `multipart/x-mixed-replace`. |
+| `GET /snapshot.jpg` | `src/vision.js`, once a second; the buffer becomes the photo attached to events. |
+| `GET /health` | Humans: `{"person":false,"car":false,"fps":6.5,"camera":true,"uptime_s":42}` |
+
+Config on the server side:
+
+```sh
+VISION_URL=http://127.0.0.1:8000   # how the server reaches vision (same Pi)
+VISION_PORT=8000                   # what the browser assumes: http://<dashboard-host>:8000/stream
+VISION_PUBLIC_URL=                 # set this when the browser must use another host/port
+VISION_FRAME_MS=1000               # how often the server grabs a still
+```
+
+The video never goes through Express. If port 8000 is unreachable the dashboard logs no error and silently falls back to `GET /camera/latest.jpg` once a second, which serves the last still in memory — so a wrong `VISION_PORT` looks like a frozen picture, not a blank card.

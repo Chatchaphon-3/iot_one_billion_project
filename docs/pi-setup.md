@@ -122,7 +122,10 @@ nano .env
 ```ini
 MQTT_URL=mqtt://localhost:1883
 MQTT_EMBEDDED=false        # ใช้ Mosquitto ไม่ใช่ broker ในตัว
-DATA_DIR=../data           # ต้องตรงกับโฟลเดอร์ที่ vision.py เขียน latest.jpg
+DATA_DIR=../data           # ที่เก็บ garage.db + snapshots/ (ไม่ใช้ร่วมกับ vision แล้ว)
+VISION_URL=http://127.0.0.1:8000   # server ดึงภาพนิ่งจาก FastAPI
+VISION_PORT=8000                   # พอร์ตที่ browser ใช้เล่นสตรีม
+VISION_PUBLIC_URL=                 # เว้นว่าง = http://<host ของ dashboard>:8000
 INFLUX_URL=http://localhost:8086
 INFLUX_TOKEN=<token จากขั้น 6>
 GEMINI_API_KEY=<key>       # ไม่ใส่ก็ได้ แค่ไม่ได้ข้อความวิเคราะห์จาก AI
@@ -166,6 +169,8 @@ python3 -m venv .venv --system-site-packages   # จำเป็น: ให้ p
 > ติดตั้งและพื้นที่ดิสก์ไปได้เยอะ (เหลือ `ultralytics` + `torch` เป็นตัวใหญ่)
 > `plate.py` / `evaluate.py` ยังอยู่ในโฟลเดอร์ แต่ใช้เฉพาะงาน evaluation นอกเวลา
 > รันจริง — ถ้าจะใช้ต้อง `pip install easyocr pillow` เพิ่มเอง
+>
+> `fastapi` + `uvicorn` อยู่ใน `requirements.txt` แล้ว — ตัวสตรีมภาพวิ่งบนสองตัวนี้
 
 **ถ้า `pip` เริ่ม compile opencv นานผิดปกติ** (เป็นชั่วโมง) ให้ Ctrl-C แล้วใช้ทางลัด:
 
@@ -187,17 +192,38 @@ cd ~/iot/gateway/vision
 # .venv/bin/python vision.py --camera test.mp4 --no-bh1750   # ทดสอบด้วยไฟล์
 ```
 
-ควรเห็น `[bh1750] ready`, `[vision] running` และใน terminal 1 มี
+ควรเห็น `[vision] streaming on http://0.0.0.0:8000/stream` และใน terminal 1 มี
 `garage/gateway/vision {"person":false,"car":true,"fps":6.5}` ทุก ~1 วิ
 พร้อม `garage/gateway/lux {"lux":35.2}` ทุก 2 วิ
 
-เปิด dashboard → การ์ดกล้องควรขึ้นภาพพร้อมกรอบ `car 0.8x` และตัวเลข fps
+ตรวจว่า **สตรีมภาพ** ทำงาน (ไม่ต้องเปิด dashboard):
 
-**ถ้า fps ต่ำ** (ปกติ Pi 5 ได้ ~5–8 fps ที่ imgsz 416):
+```bash
+curl -s localhost:8000/health          # {"person":false,...,"camera":true,...}
+curl -sI localhost:8000/stream | head -3   # multipart/x-mixed-replace; boundary=frame
+# เปิดในเบราว์เซอร์จากมือถือ/โน้ตบุ๊ก:  http://<pi-ip>:8000/
+```
+
+จากนั้นเปิด dashboard → การ์ดกล้องขึ้นภาพสดพร้อมกรอบ `car 0.8x` และตัวเลข fps
+(ภาพมาจาก `http://<pi-ip>:8000/stream` โดยตรง ไม่ผ่าน Express)
+
+**ถ้า fps ต่ำ** (ปกติ Pi 5 ได้ ~5–8 fps ที่ imgsz 320):
 
 ```bash
 .venv/bin/python vision.py --camera 0 --imgsz 320 --conf 0.45
+# ลด bandwidth: --stream-width 640 --max-fps 10
 ```
+
+**ถ้าอยากลอง ONNX** (เร็วกว่า torch บน CPU ประมาณ 1.5–2 เท่า) — export บนโน้ตบุ๊ก
+ก่อนแล้วคัดลอกไฟล์มาที่ Pi:
+
+```bash
+yolo export model=yolo11n.pt format=onnx imgsz=320 simplify=True   # บนโน้ตบุ๊ก
+.venv/bin/pip install onnxruntime
+.venv/bin/python vision.py --camera 0 --model yolo11n.onnx
+```
+
+`--model none` = ไม่ detect เลย สตรีมอย่างเดียว (ไม่ต้องลง torch — ใช้ทดสอบกล้องได้)
 
 ---
 
@@ -213,7 +239,7 @@ sudo nano /etc/systemd/system/garage-vision.service   # ถ้า user/path ไ�
 
 ```ini
 WorkingDirectory=/home/pi/iot/gateway/vision
-ExecStart=/home/pi/iot/gateway/vision/.venv/bin/python vision.py --camera 0
+ExecStart=/home/pi/iot/gateway/vision/.venv/bin/python vision.py --camera 0 --port 8000
 Restart=always
 User=pi
 ```
@@ -227,13 +253,19 @@ journalctl -u garage-vision -f          # ดู log สด
 
 ใช้ `--camera picam` ใน unit ด้วยถ้าใช้ Pi Camera
 
+> **พอร์ต 8000 ต้องเข้าถึงได้จากมือถือ** — Express (3000) กับ vision (8000) เป็นคนละ port
+> ถ้าเปิด ufw ไว้ให้ `sudo ufw allow 8000/tcp` และอย่าลืมว่า dashboard ที่เปิดผ่าน `https://`
+> จะเล่นสตรีม `http://` ไม่ได้ (mixed content) — ในวง LAN ให้ใช้ `http://` ทั้งคู่
+
 ---
 
 ## 8. เช็กลิสต์ก่อนส่งงาน
 
 - [ ] `mosquitto_sub -t '#' -v` เห็นทั้ง `garage/sensor/*` (ESP32) และ `garage/gateway/*` (Pi)
 - [ ] `garage/sensor/status` = `online`, `garage/gateway/status` = `online`
-- [ ] dashboard ขึ้นภาพกล้องสด + fps
+- [ ] `curl -s localhost:8000/health` ตอบ `"camera":true`
+- [ ] เปิด `http://<pi-ip>:8000/` เห็นภาพสด (ทดสอบว่า port 8000 ทะลุ LAN)
+- [ ] dashboard ขึ้นภาพกล้องสด + fps (เล่น `/stream` จาก :8000)
 - [ ] เอารถเข้าใกล้ผนัง < `PARKED_CM` ค้าง 3 วิ → มี event "จอดรถ" + รูปใน `data/snapshots/`
 - [ ] เปิด ระบบกันขโมย แล้วเดินผ่านกล้อง → แบนเนอร์แดง "ขโมยเข้า"
 - [ ] ปิดไฟในโรงรถ (lux < `LUX_DARK`) แล้วมีคน/รถ → ไฟสว่างขึ้น (ถ้าต่อรีเลย์)
@@ -249,8 +281,10 @@ journalctl -u garage-vision -f          # ดู log สด
 | `ModuleNotFoundError: picamera2` | สร้าง venv โดยไม่มี `--system-site-packages` → ลบ `.venv` แล้วสร้างใหม่ |
 | `[bh1750] not found on I2C bus 1` | I2C ยังไม่เปิด, สายสลับ, หรือลืม reboot หลัง `raspi-config` |
 | `garage/gateway/*` ไม่มีอะไรเลย | broker ไม่รัน หรือ `--mqtt-host` ผิด; `systemctl status mosquitto` |
-| dashboard ไม่ขึ้นรูป แต่ MQTT ปกติ | `DATA_DIR` ของ server ไม่ตรงกับ `--data-dir` ของ vision (ต้องเป็น `gateway/data` เดียวกัน) |
+| dashboard ไม่ขึ้นรูป แต่ MQTT ปกติ | browser ต่อ `http://<dashboard-host>:8000/stream` ไม่ได้ — เช็ค `VISION_PORT`, firewall, และเปิด `http://<pi-ip>:8000/` ดูตรงๆ |
+| ภาพขึ้นแต่ค้าง (frozen) | server เหลือ still เก่าไว้เป็น fallback; ถ้า `/health` ขึ้น `"camera":false` ให้ดู log ของ vision (กล้องหลุด/สาย CSI) |
+| สตรีมกินเน็ตมาก | ลด `--stream-width 640 --max-fps 10` หรือเพิ่ม `--jpeg-quality 60` |
 | `pip install` ค้างที่ torch นานมาก | ปกติ (10–15 นาที) ถ้าเกิน 30 นาที เช็คเน็ต/พื้นที่ `df -h` |
 | fps ต่ำกว่า 3 | ลด `--imgsz 320`, ปิดแอปอื่น, ดู `vcgencmd measure_temp` (ต้อง < 80°C, ใส่พัดลม) |
-| ภาพกระตุก/หน่วง | Pi 5 ไม่มี hardware encode ในตัวสำหรับ pipeline นี้ — เป็นเรื่องปกติของ YOLO บน CPU |
+| ภาพกระตุก/หน่วง | Pi 5 ไม่มี hardware encoder — MJPEG ต้อง encode ด้วย CPU ทุกเฟรม; ลด fps/ความละเอียด หรือใช้ ONNX |
 | server ขึ้นแต่ ESP32 ไม่ต่อ | ESP32 ต้องชี้ IP ของ Pi ไม่ใช่ `localhost`; เช็คว่าอยู่วง WiFi เดียวกัน |

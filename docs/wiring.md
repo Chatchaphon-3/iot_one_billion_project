@@ -307,6 +307,10 @@ Shut down and unplug the Pi first.
 
 **Extra parts:** none. The module and the Pi already have pull-ups.
 
+> **VCC ต้องเป็น 3.3 V (pin 1) เท่านั้น** — BH1750 รับได้สูงสุด ~3.6 V ต่อ 5 V (pin 2/4) ตรงๆ
+> ไม่ได้ ถ้าโมดูลมี регуลেটอร์บนบอร์ด (มักพิมพ์ 3–5 V) จะต่อ 5 V ก็ได้ แต่ใช้ 3.3 V ปลอดภัยกว่าเสมอ
+> ระวังเลื่อนผิดช่อง: pin 4 เป็น **5 V** ติดกับ pin 5 (SCL) — ต่อพลาดช่องเดียวคือจ่าย 5 V เข้า SCL
+
 Enable I2C, then reboot:
 
 ```bash
@@ -321,7 +325,23 @@ sudo apt install -y i2c-tools
 i2cdetect -y 1
 ```
 
-The grid should show **23**. If it shows **5c**, ADDR is pulled high, so tie it to GND. Once `vision.py` is running, cover the sensor and the published `lux` value should drop.
+The grid should show **23**. If it shows **5c**, ADDR is pulled high, so tie it to GND.
+
+Read a value without starting the whole service:
+
+```bash
+.venv/bin/python - <<'PY'
+from smbus2 import SMBus, i2c_msg
+bus = SMBus(1)
+bus.write_byte(0x23, 0x10)          # continuous high-resolution mode
+msg = i2c_msg.read(0x23, 2)
+bus.i2c_rdwr(msg)
+hi, lo = list(msg)
+print(((hi << 8) | lo) / 1.2, 'lx')
+PY
+```
+
+Cover the sensor with your hand: the number should fall to a few lx; point it at a phone torch and it climbs into the thousands (BH1750 tops out around 54 000 lx). Once `vision.py` is running, `mosquitto_sub -t garage/gateway/lux -v` shows the same value every 2 s.
 
 ---
 
@@ -334,7 +354,7 @@ Use **one** of these.
 | USB webcam | any USB port on the Pi | `ls /dev/video*` lists a device |
 | Pi Camera (CSI) | a CAM connector on the Pi 5 using the **22-pin Pi 5 camera cable**. The Pi 5 has the small 22-pin connector, so the old 15-pin cable from the Pi 4 does not fit. Connect it with the Pi powered off. | `rpicam-hello --list-cameras` lists the camera |
 
-**Test it:** run the command in the table, then start `vision.py` and check that `data/latest.jpg` updates.
+**Test it:** run the command in the table, then start `vision.py` and open `http://<pi-ip>:8000/` in a browser — the annotated picture should move. `curl -s localhost:8000/health` should say `"camera":true`.
 
 ---
 

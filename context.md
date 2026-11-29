@@ -46,10 +46,11 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 
 ## Software on the Pi
 
 - **Mosquitto**: MQTT broker on port 1883.
-- **`gateway/vision/vision.py`**: camera → YOLO (yolo11n, person/car). It also reads the BH1750 and writes `gateway/data/latest.jpg` for the dashboard. No plate reading.
+- **`gateway/vision/vision.py`**: camera → YOLO (yolo11n, person/car), served as **FastAPI** on port 8000: `/stream` (MJPEG, the dashboard plays it directly), `/snapshot.jpg` (still for event photos), `/health`. It also reads the BH1750. No plate reading, and it writes nothing to disk.
 - **`gateway/server/`**: Express (Node 20+), the main server. It runs the automation rules (`src/logic.js`), the live dashboard (`public/`, Server-Sent Events), SQLite (events, parking sessions, settings), InfluxDB 2.x (sensor time series, `src/tsdb.js`, falls back to SQLite if not configured) and Gemini (`src/gemini.js`, Thai anomaly analysis with the snapshot).
 - **`gateway/vision/evaluate.py` + `plate.py`**: offline FPS and plate-OCR accuracy test, left over from the removed plate reader. It needs `pip install easyocr pillow`. For rubric 9 it could be changed to measure person/car detection accuracy instead.
 - **`docs/pi-setup.md`**: step-by-step Raspberry Pi setup (written by Jirayut).
+- **Ports on the Pi:** 1883 MQTT, 3000 Express + dashboard, 8000 vision MJPEG, 8086 InfluxDB.
 
 ## MQTT topics
 
@@ -78,6 +79,7 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 
 - **Licence-plate reading removed** (Jirayut, commit 67e8666): `vision.py` only detects people and cars. The server and dashboard still accept an optional `plate` field, so the ทะเบียน row just shows "–".
 - **Gemini model** comes from `GEMINI_MODEL` in `.env` (default `gemini-2.5-flash`). Without a key, alerts still work with template messages.
 - **The dashboard UI is in Thai**, to match the mockup.
+- **Video is streamed, not shared through a file** (decision after the plate removal): the vision service owns the camera and serves annotated MJPEG on `:8000`; the browser opens that URL directly, so Express is not in the video path. For photos the server polls `VISION_URL/snapshot.jpg` once a second into memory and copies that buffer into `data/snapshots/` when an event needs one. The old `gateway/data/latest.jpg` handoff is gone. `GET /camera/latest.jpg` still exists as the dashboard's fallback (last still in memory).
 
 ## Rubric coverage
 
@@ -105,6 +107,7 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 
 - 2026-11-29: dashboard gained a parking history card (`/api/sessions`), a door/alert filter on the activity list (feature 3 log), a "connection lost" banner, and error toasts when a command fails. API reference for frontend work: [docs/backend.md](docs/backend.md).
 
 **Not tested yet:**
+- The vision stream on real hardware. It was tested on a laptop with a recorded clip and `--model none` (MJPEG at 15 fps, ~0.6 Mbps at 640 px) and the server side was tested against a stand-in vision service: still pulled into memory → parked event → `snapshots/<ts>.jpg` written.
 - The ESP32 firmware hasn't been compiled. Libraries: PubSubClient, ArduinoJson v7, DHT sensor library, Adafruit NeoPixel, ESP32Servo.
 - `vision.py` hasn't run on real hardware, because PyTorch isn't installed on the dev laptop.
 - Nothing has been tested on the Pi yet.
@@ -117,6 +120,7 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 
 - [ ] Wire and test each part following `docs/wiring.md`. Tune `PARKED_CM`, `SMOKE_THRESHOLD`, `LUX_DARK`, `YELLOW_CM` and `RED_CM` on the real model.
 - [ ] Install InfluxDB on the Pi, get a Gemini API key, and fill in `gateway/server/.env`.
 - [ ] Rubric 9 evaluation: collect labelled photos (person / car / empty), measure detection accuracy and FPS, and pick success/failure examples for the slides.
+- [ ] Decide the detector for the demo: `yolo11n.pt` at 320 px is the default; try a YOLO `.onnx` export (and `onnxruntime` on the Pi) if FPS is too low. A **toy car** may fall under the confidence threshold because COCO "car" means real cars — lower `--conf` or fine-tune on own photos.
 - [ ] Slides: objectives + 2–3 SDGs, architecture, inputs/outputs, strengths and limitations, comparison with commercial products.
 - [ ] Record the ~5 min video.
 

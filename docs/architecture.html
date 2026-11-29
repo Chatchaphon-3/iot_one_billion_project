@@ -372,14 +372,14 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
   <text class="mono c-mqtt" x="1044" y="219">{person,car,fps}</text>
   <text class="mono" x="1032" y="235">garage/gateway/lux <tspan class="c-mqtt">{lux}</tspan></text>
   <text class="mono" x="1032" y="251">garage/gateway/status</text>
-  <text class="t-small" x="1032" y="276">writes latest.jpg + snapshots ↓</text>
+  <text class="t-small" x="1032" y="276">MJPEG :8000/stream + stills ↓</text>
   <line class="up" x1="1020" y1="220" x2="992" y2="220" marker-end="url(#ah-up)"/>
 
   <!-- data/ folder -->
   <line class="net" x1="1148" y1="296" x2="1148" y2="311" marker-end="url(#ah-net)"/>
   <rect class="svc" x="1020" y="312" width="256" height="44" rx="8"/>
   <text class="t-lbl" x="1032" y="330">data/ <tspan class="t-small" style="font-weight:400">· shared folder</tspan></text>
-  <text class="mono" x="1032" y="347">latest.jpg · snapshots</text>
+  <text class="mono" x="1032" y="347">snapshots · garage.db</text>
   <line class="net" x1="1148" y1="356" x2="1148" y2="371" marker-end="url(#ah-net)"/>
 
   <!-- Express -->
@@ -468,7 +468,7 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
 <div class="features">
   <div class="feat"><h3><span class="n">1</span>Parked car on the dashboard: live camera + photo</h3>
     <div class="th">ดูสถานะรถที่จอดใน dashboard ได้: ภาพจากกล้อง, รูปตอนจอด</div>
-    <p class="path">Camera → <code>vision.py</code> (YOLO person/car, writes <code>latest.jpg</code>) → Express copies the frame into <code>snapshots/</code> when HC-SR04 distance confirms the car is parked → parking session in SQLite → SSE → browser.</p></div>
+    <p class="path">Camera → <code>vision.py</code> (YOLO person/car) streams MJPEG to the browser at <code>:8000/stream</code>; Express pulls <code>/snapshot.jpg</code> and saves it in <code>snapshots/</code> when HC-SR04 distance confirms the car is parked → parking session in SQLite → SSE → browser.</p></div>
   <div class="feat"><h3><span class="n">2</span>Garage air quality on the dashboard</h3>
     <div class="th">เก็บค่าสภาพอากาศในโรงรถแสดงใน dashboard: ความชื้น, อุณหภูมิ, ควัน</div>
     <p class="path">DHT22 + MQ-2 (+ water level) → <code>garage/sensor/env</code> → Express → InfluxDB (<code>garage_env</code>) → live values + history charts. Threshold alerts go to the log.</p></div>

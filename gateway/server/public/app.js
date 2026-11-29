@@ -200,20 +200,43 @@ async function loadSessions() {
   $('sessions-empty').hidden = rows.length > 0;
 }
 
-// ---------- camera (polls the frame written by vision.py) ----------
+// ---------- camera ----------
+// The vision service (FastAPI) streams annotated MJPEG straight to the browser,
+// so the Express server is not in the live-view path. If the stream cannot be
+// opened we fall back to polling the still frame the server keeps in memory.
 
-function refreshCamera() {
+const STILL_FALLBACK_MS = 1000;
+let stillTimer = null;
+
+function showCamera(on) {
+  $('camera-img').hidden = !on;
+  $('camera-empty').hidden = on;
+}
+
+function pollStill() {
   const img = new Image();
   img.onload = () => {
     $('camera-img').src = img.src;
-    $('camera-img').hidden = false;
-    $('camera-empty').hidden = true;
+    showCamera(true);
   };
-  img.onerror = () => {
-    $('camera-img').hidden = true;
-    $('camera-empty').hidden = false;
-  };
+  img.onerror = () => showCamera(false);
   img.src = `/camera/latest.jpg?t=${Date.now()}`;
+}
+
+async function startCamera() {
+  const cfg = await api('/api/config').catch(() => ({}));
+  const port = cfg.visionPort || 8000;
+  // Same host as the dashboard by default; override with VISION_PUBLIC_URL.
+  const url = cfg.visionStreamUrl || `http://${location.hostname}:${port}/stream`;
+  const img = $('camera-img');
+  img.onload = () => showCamera(true);
+  img.onerror = () => {
+    if (stillTimer) return; // already falling back
+    showCamera(false);
+    pollStill();
+    stillTimer = setInterval(pollStill, STILL_FALLBACK_MS);
+  };
+  img.src = url;
 }
 
 // ---------- controls ----------
@@ -445,8 +468,7 @@ const loadEvents = async () => addEvents(await api(`/api/events?limit=${MAX_EVEN
     loadSessions();
   };
 
-  refreshCamera();
-  setInterval(refreshCamera, 1000);
+  startCamera();
   setInterval(loadReadings, 30000);
   setInterval(loadSessions, 60000); // keeps "ระยะเวลา" of the parked car current
 })();

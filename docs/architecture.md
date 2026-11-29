@@ -36,8 +36,8 @@ flowchart LR
   subgraph PI["Raspberry Pi 5 · Gateway node"]
     direction TB
     BROKER{{"Mosquitto MQTT broker<br/>port 1883"}}
-    VIS["vision.py (Python)<br/>OpenCV + YOLO person/car<br/>BH1750 reader"]
-    DATA[["data/ folder<br/>latest.jpg · snapshots"]]
+    VIS["vision.py (Python, FastAPI)<br/>OpenCV + YOLO person/car<br/>MJPEG + still frames on :8000<br/>BH1750 reader"]
+    DATA[["data/ folder<br/>snapshots · garage.db"]]
     EXP["Express.js server (Node)<br/>REST + SSE dashboard<br/>rules: auto light, parking sessions,<br/>intrusion alert (armed + person), threshold alerts"]
     INFLUX[("InfluxDB 2.x<br/>measurement garage_env<br/>temp, hum, smoke, water, lux")]
     SQL[("SQLite garage.db<br/>events, parking sessions, settings")]
@@ -59,8 +59,9 @@ flowchart LR
   EXP -. "publish garage/cmd/*" .-> BROKER
 
   %% ---------- storage, cloud, browser ----------
-  VIS -- "writes" --> DATA
-  DATA -- "reads latest.jpg" --> EXP
+  VIS -. "GET /snapshot.jpg (still, 1/s)" .-> EXP
+  EXP -- "writes" --> DATA
+  VIS == "MJPEG /stream<br/>(video goes straight to the browser)" ==> WEB
   EXP <-- "readings / history queries" --> INFLUX
   EXP <-- "events, sessions, settings" --> SQL
   EXP <-- "HTTPS" --> GEM
@@ -118,7 +119,7 @@ All ESP32-S3 signal and power pins (3V3, 5V, GND) are on the left header J1, so 
 
 ## Features · ฟีเจอร์
 
-1. See the parked car on the dashboard: live camera and a photo of the parking moment (ดูสถานะรถที่จอดใน dashboard ได้: ภาพจากกล้อง, รูปตอนจอด). Camera → vision.py (`latest.jpg` + `garage/gateway/vision`) → Express (parking session in SQLite, snapshot in `data/snapshots/`) → SSE → browser.
+1. See the parked car on the dashboard: live camera and a photo of the parking moment (ดูสถานะรถที่จอดใน dashboard ได้: ภาพจากกล้อง, รูปตอนจอด). Camera → vision.py (MJPEG `/stream` for the live view + `garage/gateway/vision` on MQTT) → Express (parking session in SQLite; it pulls `/snapshot.jpg` and saves it in `data/snapshots/`) → SSE → browser.
 2. Air quality in the garage on the dashboard: humidity, temperature, smoke (เก็บค่าสภาพอากาศในโรงรถแสดงใน dashboard). DHT22 + MQ-2 (+ water) → `garage/sensor/env` → Express → InfluxDB `garage_env` → live values + history charts.
 3. Anti-theft: camera intrusion alert (แจ้งเตือนกันขโมยเปิดปิดโรงรถ). When ระบบกันขโมย is armed and YOLO sees a person (`garage/gateway/vision`), Express raises a critical "ขโมยเข้า" alert (red dashboard banner), saves a snapshot and has Gemini analyse the frame. Every door open/close from the dashboard is logged in the activity feed.
 4. LED signals that help you park without hitting the wall (แสดงสัญญาณไฟช่วยจอดไม่ให้ชนผนัง). HC-SR04 → ESP32 local logic → WS2812B green / yellow / red (works offline).

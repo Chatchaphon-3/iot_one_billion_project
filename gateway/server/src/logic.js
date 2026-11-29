@@ -3,11 +3,11 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { config, TOPICS } from './config.js';
 import { store } from './db.js';
+import { visionFrame } from './vision.js';
 import { analyzeAnomaly } from './gemini.js';
 import { writeReading } from './tsdb.js';
 
 const T = config.thresholds;
-const LATEST_JPG = path.join(config.dataDir, 'latest.jpg');
 const PARK_SETTLE_MS = 3000; // distance must stay on one side of the threshold this long
 const AI_COOLDOWN_MS = 60000; // per anomaly type
 
@@ -38,9 +38,10 @@ const emitState = () => bus.emit('state', state);
 // ---------- helpers ----------
 
 function snapshot() {
-  if (!fs.existsSync(LATEST_JPG)) return null;
+  const jpeg = visionFrame.jpeg(); // the still the vision service published last
+  if (!jpeg) return null;
   const name = `${new Date().toISOString().replace(/[:.]/g, '-')}.jpg`;
-  fs.copyFileSync(LATEST_JPG, path.join(config.dataDir, 'snapshots', name));
+  fs.writeFileSync(path.join(config.dataDir, 'snapshots', name), jpeg);
   return name;
 }
 
