@@ -136,14 +136,14 @@ es.addEventListener('event', (e) => upsert(JSON.parse(e.data)));   // one Event
   light:    'off',                                      // actual ceiling light: 'on' | 'off'
   lightMode:'auto',                                     // 'auto' | 'on' | 'off'
   alarm:    { armed: false, alert: false },             // alert = show the red banner
-  vision:   { person: false, car: true, plate: 'กข1234', conf: 0.82, fps: 4.1, ts: 1764400000000 },
-  parking:  { occupied: true, plate: 'กข1234', since: 1764399000000, snapshot: '2026-11-29T....jpg', sessionId: 7 },
+  vision:   { person: false, car: true, fps: 4.1, ts: 1764400000000 },
+  parking:  { occupied: true, plate: null, since: 1764399000000, snapshot: '2026-11-29T....jpg', sessionId: 7 },
   alerts:   { smoke: false, temp: false, water: false } // true while over the threshold
 }
 ```
 
 - `smoke` and `water` are raw ADC values (0–4095), not percentages.
-- `vision.plate` is the plate in the current frame. `parking.plate` is the voted plate of the parked car and can be filled in a few seconds after parking. Prefer `parking.plate`.
+- Plate reading was removed from `vision.py`, so `parking.plate` (and `session.plate`) is always `null`. The server still has the plate fields in case it comes back; the dashboard doesn't show them.
 - `parking.occupied` switches only after the distance stays under `PARKED_CM` (or over it) for 3 s.
 - The thresholds themselves (`TEMP_HIGH_C`, `SMOKE_THRESHOLD`, ...) are not sent to the browser. Use `alerts.*` to decide what is "bad".
 
@@ -176,10 +176,10 @@ The feature-3 door log is the "ประตู" tab on the activity card: it fil
 ### Session
 
 ```js
-{ id: 7, plate: 'กข1234', entered_at: 1764399000000, left_at: null, snapshot: '2026-11-29T....jpg' }
+{ id: 7, plate: null, entered_at: 1764399000000, left_at: null, snapshot: '2026-11-29T....jpg' }
 ```
 
-`left_at: null` means the car is still parked. `plate` can be `null` if no plate was read.
+`left_at: null` means the car is still parked. `plate` is always `null` now (see above).
 
 ### Reading
 

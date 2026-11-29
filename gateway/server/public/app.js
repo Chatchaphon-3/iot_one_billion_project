@@ -80,8 +80,8 @@ function render(s) {
   $('park-plate').textContent = s.parking.plate || '–';
   $('park-since').textContent = s.parking.since ? fmtDateTime(s.parking.since) : '–';
 
-  // Parking history changes when a car parks, leaves, or its plate is read late.
-  const key = `${s.parking.sessionId}|${s.parking.plate}|${s.parking.occupied}`;
+  // Parking history changes when a car parks or leaves.
+  const key = `${s.parking.sessionId}|${s.parking.occupied}`;
   if (key !== sessionKey) {
     sessionKey = key;
     loadSessions();
@@ -187,9 +187,6 @@ async function loadSessions() {
   body.replaceChildren();
   for (const s of rows) {
     const tr = body.insertRow();
-    const plate = tr.insertCell();
-    plate.textContent = s.plate || 'อ่านป้ายไม่ได้';
-    plate.classList.toggle('muted', !s.plate);
     tr.insertCell().textContent = fmtDateTime(s.entered_at);
     const left = tr.insertCell();
     left.textContent = s.left_at ? fmtDateTime(s.left_at) : 'ยังจอดอยู่';

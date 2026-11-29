@@ -98,6 +98,10 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 
 
 **Tested on a laptop with the simulator** (`npm run simulate` plus `MQTT_EMBEDDED=true`): parking detection, the auto light, door commands, smoke alerts, the camera intrusion alert and acknowledging it, the history charts, and the InfluxDB write/query path (against a mocked database).
 
+- 2026-11-29: tested against a **real InfluxDB 2.7 in Docker** (setup in [docs/backend.md](docs/backend.md)): points are written to `garage_env` and `/api/readings` is served from InfluxDB.
+- 2026-11-29: `better-sqlite3` bumped to v12, because v11 has no prebuilt binary for Node 24 (it would need Visual Studio to compile). v12 still supports Node 20+, so the Pi is fine.
+- 2026-11-29: dashboard gained a parking history card (`/api/sessions`), a door/alert filter on the activity list (feature 3 log), a "connection lost" banner, and error toasts when a command fails. API reference for frontend work: [docs/backend.md](docs/backend.md).
+
 **Not tested yet:**
 - The ESP32 firmware hasn't been compiled. Libraries: PubSubClient, ArduinoJson v7, DHT sensor library, Adafruit NeoPixel, ESP32Servo.
 - `vision.py` hasn't run on real hardware, because PyTorch isn't installed on the dev laptop.
