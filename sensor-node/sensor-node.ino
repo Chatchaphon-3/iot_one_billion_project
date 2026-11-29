@@ -1,4 +1,7 @@
-// Smart Garage - Sensor node (ESP32 DevKit)
+// Smart Garage - Sensor node (ESP32-S3 N16R8)
+// Arduino IDE board: "ESP32S3 Dev Module", Flash Size 16MB, PSRAM "OPI PSRAM" (or Disabled).
+// If Serial Monitor stays empty while plugged into the native "USB" port,
+// set Tools -> "USB CDC On Boot" -> Enabled, or use the "COM"/UART port.
 //
 // Sensors:   HC-SR04 ultrasonic, DHT22, MQ-2, water level
 // Actuators: WS2812B x3 parking LEDs, SG90 servo door, relay ceiling light

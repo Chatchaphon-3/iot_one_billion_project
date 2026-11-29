@@ -8,7 +8,7 @@ IoT term project (2110575 IoT Systems and Digital Solutions, 2026/1).
 
 ```
 iot/
-├── sensor-node/            ESP32 firmware (Arduino)
+├── sensor-node/            ESP32-S3 firmware (Arduino)
 │   ├── sensor-node.ino
 │   └── config.h            WiFi, MQTT host, pins, thresholds, optional parts
 ├── gateway/                runs on the Raspberry Pi 5
@@ -92,7 +92,7 @@ Get a Gemini API key at https://aistudio.google.com/apikey. Without one, alerts 
 
 ## ESP32 setup
 
-1. Arduino IDE → Boards Manager → install **esp32** by Espressif.
+1. Arduino IDE → Boards Manager → install **esp32** by Espressif. Board: **ESP32S3 Dev Module**, Flash Size **16MB**, PSRAM **OPI PSRAM** (the board is an ESP32-S3 N16R8). Plug into the **COM** USB port; if you use the native **USB** port, set **USB CDC On Boot → Enabled** so Serial Monitor works.
 2. Library Manager → install **PubSubClient**, **ArduinoJson** (v7), **DHT sensor library** (+ Adafruit Unified Sensor), **Adafruit NeoPixel**, **ESP32Servo**.
 3. Edit `sensor-node/config.h`: WiFi, `MQTT_HOST` = the Pi's IP (`hostname -I`), and set `USE_*` to 0 for parts you don't have.
 4. Upload, then open Serial Monitor at 115200. You should see `[sensor] dist=… zone=… temp=…` every 2 s and `mqtt=ok`.

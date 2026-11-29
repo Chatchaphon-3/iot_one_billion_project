@@ -20,17 +20,19 @@ For setup and usage see [README.md](README.md). For hardware see [docs/architect
 
 ## Hardware: which part goes on which board
 
-**ESP32 DevKit (sensor node)**, firmware in `sensor-node/`, pins in `config.h`. Every signal pin is on **one side** of the board (the EN / VP / VN side), because only one row of pins can be reached on the breadboard.
+**ESP32-S3 N16R8 (sensor node)**, ESP32-S3-DevKitC-1 layout. Firmware in `sensor-node/`, pins in `config.h`. Every pin, including 3V3, 5V and GND, is on **one side** of the board (the 3V3 / RST / 5V header), because only one row of pins can be reached on the breadboard.
 
 | Part | Type | Pin |
 |---|---|---|
-| HC-SR04 ultrasonic | sensor | TRIG GPIO32, ECHO GPIO33 (1k/2k divider) |
-| DHT22 | sensor | GPIO25 (10k pull-up) |
-| MQ-2 (analog) | sensor | GPIO34 (10k/20k divider) |
-| Water level | sensor | GPIO35 |
-| WS2812B × 3 | actuator | GPIO13 (330 Ω) |
-| SG90 servo (door) | actuator | GPIO14 |
-| Relay → ceiling light | actuator | GPIO26 (active-LOW) |
+| MQ-2 (analog) | sensor | GPIO4 (ADC1, 10k/20k divider) |
+| Water level | sensor | GPIO5 (ADC1) |
+| HC-SR04 ultrasonic | sensor | TRIG GPIO6, ECHO GPIO7 (1k/2k divider, or one series resistor) |
+| DHT22 | sensor | GPIO15 (10k pull-up, optional on 3-pin modules) |
+| WS2812B × 3 | actuator | GPIO16 (330 Ω, optional) |
+| SG90 servo (door) | actuator | GPIO17 |
+| Relay → ceiling light | actuator | GPIO18 (active-LOW) |
+
+Don't use these on the S3: GPIO26–37 (flash + octal PSRAM), 0/3/45/46 (boot strapping), 19/20 (native USB), 43/44 (UART). Analog only works on ADC1 (GPIO1–10) while WiFi is on.
 
 **Raspberry Pi 5 (gateway)**
 
@@ -39,7 +41,7 @@ For setup and usage see [README.md](README.md). For hardware see [docs/architect
 | BH1750 light sensor | sensor (I2C, 0x23) | SDA pin 3, SCL pin 5, 3V3 pin 1, GND pin 6 |
 | USB webcam or Pi Camera | sensor | USB / CSI |
 
-Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 1 × 20 kΩ, plus one 470–1000 µF capacitor at the LEDs.
+Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 1 × 20 kΩ, plus one 470–1000 µF capacitor at the LEDs. The user currently has only **one resistor**: it goes in series on ECHO; the 330 Ω and the DHT pull-up are skipped, and the MQ-2 runs unprotected (brief smoke tests only).
 
 ## Software on the Pi
 
