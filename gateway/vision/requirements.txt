@@ -1,7 +1,11 @@
+# Live vision service (vision.py): camera -> YOLO person/car + BH1750
 ultralytics>=8.3
-easyocr>=1.7
 opencv-python-headless>=4.9
 paho-mqtt>=2.0
 smbus2>=0.5      # BH1750 over I2C (Raspberry Pi only)
-pillow>=10       # Thai text on evaluation images
 # Pi Camera users: install picamera2 from apt instead (sudo apt install python3-picamera2)
+
+# Optional: only needed for the offline evaluation of the (removed) plate reader,
+# i.e. plate.py / evaluate.py. Not required by vision.py any more.
+# easyocr>=1.7
+# pillow>=10

@@ -365,11 +365,11 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
   <rect class="svc" x="1020" y="90" width="256" height="206" rx="8"/>
   <text class="t-title" x="1032" y="112">vision.py <tspan class="t-sub" style="font-weight:400">· Python</tspan></text>
   <text class="t-body" x="1032" y="132">OpenCV + YOLO → person / car</text>
-  <text class="t-body" x="1032" y="149">EasyOCR → Thai licence plates</text>
+  <text class="t-body" x="1032" y="149">runs ~6 fps on the Pi 5 (CPU)</text>
   <text class="t-body" x="1032" y="166">BH1750 reader (I2C)</text>
   <text class="t-lbl c-mqtt" x="1032" y="188">publishes</text>
   <text class="mono" x="1032" y="204">garage/gateway/vision</text>
-  <text class="mono c-mqtt" x="1044" y="219">{person,car,plate}</text>
+  <text class="mono c-mqtt" x="1044" y="219">{person,car,fps}</text>
   <text class="mono" x="1032" y="235">garage/gateway/lux <tspan class="c-mqtt">{lux}</tspan></text>
   <text class="mono" x="1032" y="251">garage/gateway/status</text>
   <text class="t-small" x="1032" y="276">writes latest.jpg + snapshots ↓</text>
@@ -435,8 +435,8 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
   <circle class="badge-s" cx="1372" cy="228" r="13"/><text class="badge-t" x="1372" y="231" text-anchor="middle">IN</text>
   <text class="t-title" x="1394" y="226">USB webcam / Pi Camera</text>
   <text class="t-sub" x="1394" y="242">USB port or CSI connector</text>
-  <text class="t-sub" x="1364" y="262">licence plates + people / cars</text>
-  <text class="t-sub" x="1364" y="277">อ่านป้ายทะเบียน · ตรวจจับคน/รถ</text>
+  <text class="t-sub" x="1364" y="262">people / cars in the garage</text>
+  <text class="t-sub" x="1364" y="277">ตรวจจับคนและรถในโรงรถ</text>
 
   <!-- Gemini cloud -->
   <line class="net" x1="1278" y1="440" x2="1360" y2="440" marker-start="url(#ah-net)" marker-end="url(#ah-net)"/>
@@ -455,7 +455,7 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
   <circle class="led-r" cx="1362" cy="541" r="3"/><circle class="led-y" cx="1372" cy="541" r="3"/><circle class="led-g" cx="1382" cy="541" r="3"/>
   <text class="t-title c-cloud" x="1364" y="572">Dashboard</text>
   <text class="t-sub" x="1442" y="572">phone / PC browser</text>
-  <text class="t-body" x="1364" y="592">parked car · plate · photo</text>
+  <text class="t-body" x="1364" y="592">live camera · parking photo</text>
   <text class="t-body" x="1364" y="608">temp · humidity · smoke</text>
   <text class="t-body" x="1364" y="624">live (SSE) + history charts</text>
   <text class="t-body" x="1364" y="640">door open / close buttons</text>
@@ -466,9 +466,9 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
 
 <h2>Features · ฟีเจอร์</h2>
 <div class="features">
-  <div class="feat"><h3><span class="n">1</span>Parked car on the dashboard: plate + photo</h3>
-    <div class="th">ดูสถานะรถที่จอดใน dashboard ได้: ทะเบียน, รูป</div>
-    <p class="path">Camera → <code>vision.py</code> (YOLO + EasyOCR) → <code>garage/gateway/vision</code> → Express (parking session in SQLite) → SSE → browser. HC-SR04 distance confirms the car is parked.</p></div>
+  <div class="feat"><h3><span class="n">1</span>Parked car on the dashboard: live camera + photo</h3>
+    <div class="th">ดูสถานะรถที่จอดใน dashboard ได้: ภาพจากกล้อง, รูปตอนจอด</div>
+    <p class="path">Camera → <code>vision.py</code> (YOLO person/car, writes <code>latest.jpg</code>) → Express copies the frame into <code>snapshots/</code> when HC-SR04 distance confirms the car is parked → parking session in SQLite → SSE → browser.</p></div>
   <div class="feat"><h3><span class="n">2</span>Garage air quality on the dashboard</h3>
     <div class="th">เก็บค่าสภาพอากาศในโรงรถแสดงใน dashboard: ความชื้น, อุณหภูมิ, ควัน</div>
     <p class="path">DHT22 + MQ-2 (+ water level) → <code>garage/sensor/env</code> → Express → InfluxDB (<code>garage_env</code>) → live values + history charts. Threshold alerts go to the log.</p></div>
@@ -517,9 +517,9 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
     <tr><td>≥ 2 sensors on the gateway</td><td>Raspberry Pi 5: BH1750 + camera</td></tr>
     <tr><td>Actuators (incl. motor)</td><td>WS2812B LEDs, SG90 servo (the motor; recommended so the motor requirement is clearly met), relay &#8594; ceiling light</td></tr>
     <tr><td>Camera</td><td>USB webcam or Pi Camera (CSI) on the Pi</td></tr>
-    <tr><td>Image processing / detection</td><td><code>vision.py</code>: OpenCV + YOLO (person / car) + EasyOCR (Thai plates)</td></tr>
+    <tr><td>Image processing / detection</td><td><code>vision.py</code>: OpenCV + YOLO (person / car)</td></tr>
     <tr><td>AI service</td><td>Gemini API: anomaly analysis with a camera frame</td></tr>
-    <tr><td>Image output changes system behaviour</td><td>Plate → parking log / session; person → ceiling light on, intrusion alert &#8220;ขโมยเข้า&#8221; (when armed)</td></tr>
+    <tr><td>Image output changes system behaviour</td><td>Car → parking log / session + snapshot; person → ceiling light on, intrusion alert &#8220;ขโมยเข้า&#8221; (when armed)</td></tr>
     <tr><td>MQTT with ≥ 3 topics</td><td>10 topics: 5 × <code>garage/sensor/*</code>, 3 × <code>garage/gateway/*</code>, 2 × <code>garage/cmd/*</code> on Mosquitto :1883</td></tr>
     <tr><td>On-premise server</td><td>Express.js on the Raspberry Pi 5</td></tr>
     <tr><td>Time-series database</td><td>InfluxDB 2.x, measurement <code>garage_env</code> (temp, hum, smoke, water, lux)</td></tr>
