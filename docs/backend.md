@@ -57,7 +57,7 @@ These credentials are for local development only. On the Pi, use a real password
 
 **How the server uses it** (`src/tsdb.js`):
 
-- Every `garage/sensor/env` message (every 5 s) is written as one point: measurement `garage_env`, tag `node=esp32`, fields `temp`, `hum`, `tilt`, `water`, `lux`. Null fields are skipped. `tilt` is the last value received on `garage/sensor/tilt` (0 = normal, 1 = tilt/vibration).
+- Every `garage/sensor/env` message (every 5 s) is written as one point: measurement `garage_env`, tag `node=esp32`, fields `temp`, `hum`, `tilt`, `water`. Null fields are skipped. `tilt` is the last value received on `garage/sensor/tilt` (0 = normal, 1 = tilt/vibration).
 - `GET /api/readings` runs a Flux query that averages into about 120 windows and pivots fields into columns, so the browser gets the same [Reading](#reading) rows either way.
 - SQLite still gets a copy of every reading. If an InfluxDB query fails, the server logs `[tsdb] query, falling back to SQLite` and answers from SQLite. The chart keeps working, so check the server log if you need to know which one answered.
 - Readings only start from when InfluxDB was connected. Older data stays only in SQLite.
@@ -134,7 +134,7 @@ es.addEventListener('event', (e) => upsert(JSON.parse(e.data)));   // one Event
   online:   { sensor: true, vision: true },            // ESP32 and camera service connected
   env:      { temp: 29.4, hum: 61.2, water: 0, ts: 1764400000000 },
   tilt:     { value: 0, ts: 1764400000000 },            // SW-520D: 0 = normal, 1 = tilt/vibration
-  lux:      12,                                         // BH1750, lux
+  doorTilt: { angle: 1.8, gyro: 0.6, open: false, ts: 1764400000000 }, // MPU-6050 on the door: deg from vertical, deg/s
   distance: { cm: 5.0, zone: 'red', ts: 1764400000000 },// zone: 'green' | 'yellow' | 'red' (same as the LEDs)
   door:     'closed',                                   // 'open' | 'closed' | 'unknown' (before the ESP32 reports)
   light:    'off',                                      // actual ceiling light: 'on' | 'off'
@@ -142,7 +142,7 @@ es.addEventListener('event', (e) => upsert(JSON.parse(e.data)));   // one Event
   alarm:    { armed: false, alert: false },             // alert = show the red banner
   vision:   { person: false, car: true, fps: 4.1, ts: 1764400000000 },
   parking:  { occupied: true, plate: null, since: 1764399000000, snapshot: '2026-11-29T....jpg', sessionId: 7 },
-  alerts:   { tilt: false, temp: false, water: false }  // true while the alert is active
+  alerts:   { tilt: false, temp: false, water: false, door: false }  // true while active; door = forced open while servo says closed
 }
 ```
 
@@ -190,7 +190,7 @@ The feature-3 door log is the "ประตู" tab on the activity card: it fil
 ### Reading
 
 ```js
-{ ts: 1764400000000, temp: 29.4, hum: 61.2, tilt: 0, water: 0, lux: 12 }
+{ ts: 1764400000000, temp: 29.4, hum: 61.2, tilt: 0, water: 0 }
 ```
 
 Each row is an average over one time bucket (range ÷ 120); `tilt` comes out 0/1 because it is a switch. Gaps in time mean no data was received.

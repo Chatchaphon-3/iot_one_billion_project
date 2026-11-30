@@ -92,11 +92,13 @@ function render(s) {
   $('v-hum').textContent = val(s.env.hum, '%');
   $('v-tilt').textContent = s.tilt.value == null ? '–' : s.tilt.value ? 'ตรวจพบ' : 'ปกติ';
   $('v-water').textContent = val(s.env.water, '', 0);
-  $('v-lux').textContent = val(s.lux, ' lx', 0);
+  $('v-door-angle').textContent =
+    s.doorTilt.angle == null ? '–' : `${Math.round(s.doorTilt.angle)}° ${s.doorTilt.open ? 'เปิด' : 'ปิด'}`;
   $('v-dist').textContent = val(s.distance.cm, ' cm');
   $('v-temp').parentElement.classList.toggle('alert', s.alerts.temp);
   $('v-tilt').parentElement.classList.toggle('alert', s.alerts.tilt);
   $('v-water').parentElement.classList.toggle('alert', s.alerts.water);
+  $('v-door-angle').parentElement.classList.toggle('alert', s.alerts.door);
   $('leds').className = `leds ${s.distance.zone || ''}`;
 
   // controls
@@ -400,7 +402,7 @@ function renderTable() {
   const table = $('readings-table');
   table.replaceChildren();
   const head = table.insertRow();
-  for (const h of ['เวลา', 'อุณหภูมิ (°C)', 'ความชื้น (%)', 'การสั่น (SW-520D)', 'ระดับน้ำ', 'แสง (lx)']) {
+  for (const h of ['เวลา', 'อุณหภูมิ (°C)', 'ความชื้น (%)', 'การสั่น (SW-520D)', 'ระดับน้ำ']) {
     const th = document.createElement('th');
     th.textContent = h;
     head.append(th);
@@ -408,7 +410,7 @@ function renderTable() {
   for (const r of [...readings].reverse()) {
     const row = table.insertRow();
     const tilt = r.tilt == null ? '–' : r.tilt ? 'ตรวจพบ' : 'ปกติ';
-    for (const v of [fmtDateTime(r.ts), r.temp, r.hum, tilt, r.water, r.lux]) row.insertCell().textContent = v ?? '–';
+    for (const v of [fmtDateTime(r.ts), r.temp, r.hum, tilt, r.water]) row.insertCell().textContent = v ?? '–';
   }
 }
 

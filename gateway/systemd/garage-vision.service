@@ -1,5 +1,5 @@
 [Unit]
-Description=Smart Garage vision (YOLO person/car, MJPEG stream, BH1750)
+Description=Smart Garage vision (YOLO person/car, MJPEG stream, MPU-6050 door sensor)
 After=network-online.target mosquitto.service
 
 [Service]

@@ -172,7 +172,7 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
 <div class="diagram-wrap">
 <svg viewBox="0 0 1600 760" role="img" aria-labelledby="dg-title dg-desc" xmlns="http://www.w3.org/2000/svg">
   <title id="dg-title">Smart Garage architecture diagram</title>
-  <desc id="dg-desc">Left: ESP32-S3 N16R8 sensor node with HC-SR04, DHT22, SW-520D and water level sensors, and WS2812B LEDs, SG90 servo and relay actuators, each with its GPIO pin. Door state comes from the servo position. Middle: MQTT uplink and command topics. Right: Raspberry Pi 5 gateway running Mosquitto, vision.py, Express.js, InfluxDB and SQLite, with the BH1750 and camera attached, Gemini API in the cloud and the dashboard browser.</desc>
+  <desc id="dg-desc">Left: ESP32-S3 N16R8 sensor node with HC-SR04, DHT22, SW-520D and water level sensors, and WS2812B LEDs, SG90 servo and relay actuators, each with its GPIO pin. Door state comes from the servo position. Middle: MQTT uplink and command topics. Right: Raspberry Pi 5 gateway running Mosquitto, vision.py, Express.js, InfluxDB and SQLite, with the MPU-6050 (on the door) and camera attached, Gemini API in the cloud and the dashboard browser.</desc>
   <defs>
     <marker id="ah-up" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="mk-up" d="M0,0 L8,4 L0,8 z"/></marker>
     <marker id="ah-cmd" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="mk-cmd" d="M0,0 L8,4 L0,8 z"/></marker>
@@ -368,11 +368,11 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
   <text class="t-title" x="1032" y="112">vision.py <tspan class="t-sub" style="font-weight:400">· Python</tspan></text>
   <text class="t-body" x="1032" y="132">OpenCV + YOLO → person / car</text>
   <text class="t-body" x="1032" y="149">runs ~6 fps on the Pi 5 (CPU)</text>
-  <text class="t-body" x="1032" y="166">BH1750 reader (I2C)</text>
+  <text class="t-body" x="1032" y="166">MPU-6050 door reader (I2C)</text>
   <text class="t-lbl c-mqtt" x="1032" y="188">publishes</text>
   <text class="mono" x="1032" y="204">garage/gateway/vision</text>
   <text class="mono c-mqtt" x="1044" y="219">{person,car,fps}</text>
-  <text class="mono" x="1032" y="235">garage/gateway/lux <tspan class="c-mqtt">{lux}</tspan></text>
+  <text class="mono" x="1032" y="235">garage/gateway/door_angle <tspan class="c-mqtt">{angle}</tspan></text>
   <text class="mono" x="1032" y="251">garage/gateway/status</text>
   <text class="t-small" x="1032" y="276">MJPEG :8000/stream + stills ↓</text>
   <line class="up" x1="1020" y1="220" x2="992" y2="220" marker-end="url(#ah-up)"/>
@@ -410,7 +410,7 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
   <text class="t-lbl" x="1030" y="677">InfluxDB 2.x</text>
   <text class="mono" x="1030" y="694">garage_env</text>
   <text class="t-small" x="1030" y="710">temp · hum · tilt</text>
-  <text class="t-small" x="1030" y="724">water · lux</text>
+  <text class="t-small" x="1030" y="724">water</text>
   <rect class="svc" x="1154" y="658" width="122" height="72" rx="8"/>
   <text class="t-lbl" x="1164" y="677">SQLite</text>
   <text class="mono" x="1164" y="694">garage.db</text>
@@ -427,8 +427,8 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
 
   <rect class="card-s" x="1350" y="92" width="234" height="100" rx="8"/>
   <circle class="badge-s" cx="1372" cy="114" r="13"/><text class="badge-t" x="1372" y="117" text-anchor="middle">IN</text>
-  <text class="t-title" x="1394" y="112">BH1750 light sensor</text>
-  <text class="t-sub" x="1394" y="128">lux · แสงสว่าง · I2C 0x23</text>
+  <text class="t-title" x="1394" y="112">MPU-6050 (door)</text>
+  <text class="t-sub" x="1394" y="128">มุมประตู · gyro · I2C 0x68</text>
   <text class="mono pill-ts" x="1364" y="150">SDA → GPIO2 (pin 3)</text>
   <text class="mono pill-ts" x="1364" y="166">SCL → GPIO3 (pin 5)</text>
   <text class="mono pill-ts" x="1364" y="182">3.3V → pin 1 · GND → pin 6</text>
@@ -485,7 +485,7 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
     <p class="path">Dashboard button → REST → Express → <code>garage/cmd/door open|close</code> → SG90 servo (optional, hardware not available yet). The servo position comes back on <code>garage/sensor/door</code>.</p></div>
   <div class="feat"><h3><span class="n">6</span>Ceiling light on when a person or car enters</h3>
     <div class="th">เปิดไฟอัตโนมัติเมื่อมี คน/รถ เข้า</div>
-    <p class="path"><code>garage/gateway/vision</code> person/car (+ BH1750 lux) → Express auto-light rule → <code>garage/cmd/light on</code> → ESP32 relay → ceiling light (optional, hardware not available yet).</p></div>
+    <p class="path"><code>garage/gateway/vision</code> person/car → Express auto-light rule → <code>garage/cmd/light on</code> → ESP32 relay → ceiling light (optional, hardware not available yet).</p></div>
 </div>
 
 <h2>Wiring table · ตารางการต่อสาย</h2>
@@ -502,7 +502,7 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
     <tr><td>WS2812B RGB LED ×3 (parking aid)</td><td>ESP32-S3 sensor node</td><td class="pin">GPIO16 (data)</td><td><span class="chip a">Actuator</span></td><td><span class="chip ok">Core · available</span></td></tr>
     <tr><td>SG90 micro servo (garage door)</td><td>ESP32-S3 sensor node</td><td class="pin">GPIO17</td><td><span class="chip a">Actuator</span></td><td><span class="chip no">Optional · not available yet</span></td></tr>
     <tr><td>Relay → ceiling light</td><td>ESP32-S3 sensor node</td><td class="pin">GPIO18</td><td><span class="chip a">Actuator</span></td><td><span class="chip no">Optional · not available yet</span></td></tr>
-    <tr><td>BH1750 light sensor (I2C 0x23)</td><td>Raspberry Pi 5 gateway</td><td class="pin">SDA GPIO2 (pin 3), SCL GPIO3 (pin 5), 3.3V pin 1, GND pin 6</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
+    <tr><td>MPU-6050 accel/gyro on the door (I2C 0x68)</td><td>Raspberry Pi 5 gateway</td><td class="pin">SDA GPIO2 (pin 3), SCL GPIO3 (pin 5), 3.3V pin 1, GND pin 6</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
     <tr><td>USB webcam / Pi Camera</td><td>Raspberry Pi 5 gateway</td><td class="pin">USB port / CSI connector</td><td><span class="chip s">Sensor (camera)</span></td><td><span class="chip ok">Core · available</span></td></tr>
   </tbody>
 </table>
@@ -513,10 +513,10 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
 <table>
   <thead><tr><th>Requirement</th><th>How Smart Garage meets it</th></tr></thead>
   <tbody>
-    <tr><td>≥ 5 sensor types</td><td>6 types: ultrasonic HC-SR04, DHT22, SW-520D, water level (ESP32); BH1750, camera (Pi)</td></tr>
-    <tr><td>I2C sensor</td><td>BH1750 on the Raspberry Pi 5 (SDA GPIO2 / SCL GPIO3, address 0x23)</td></tr>
+    <tr><td>≥ 5 sensor types</td><td>6 types: ultrasonic HC-SR04, DHT22, SW-520D, water level (ESP32); MPU-6050, camera (Pi)</td></tr>
+    <tr><td>I2C sensor</td><td>MPU-6050 on the Raspberry Pi 5 (SDA GPIO2 / SCL GPIO3, address 0x68)</td></tr>
     <tr><td>≥ 2 sensors on the sensor node</td><td>ESP32: HC-SR04, DHT22, SW-520D, water level</td></tr>
-    <tr><td>≥ 2 sensors on the gateway</td><td>Raspberry Pi 5: BH1750 + camera</td></tr>
+    <tr><td>≥ 2 sensors on the gateway</td><td>Raspberry Pi 5: MPU-6050 + camera</td></tr>
     <tr><td>Actuators (incl. motor)</td><td>WS2812B LEDs, SG90 servo (the motor; recommended so the motor requirement is clearly met), relay &#8594; ceiling light</td></tr>
     <tr><td>Camera</td><td>USB webcam or Pi Camera (CSI) on the Pi</td></tr>
     <tr><td>Image processing / detection</td><td><code>vision.py</code>: OpenCV + YOLO (person / car)</td></tr>
@@ -524,7 +524,7 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
     <tr><td>Image output changes system behaviour</td><td>Car → parking log / session + snapshot; person → ceiling light on, intrusion alert &#8220;ขโมยเข้า&#8221; (when armed)</td></tr>
     <tr><td>MQTT with ≥ 3 topics</td><td>11 topics: 6 × <code>garage/sensor/*</code>, 3 × <code>garage/gateway/*</code>, 2 × <code>garage/cmd/*</code> on Mosquitto :1883</td></tr>
     <tr><td>On-premise server</td><td>Express.js on the Raspberry Pi 5</td></tr>
-    <tr><td>Time-series database</td><td>InfluxDB 2.x, measurement <code>garage_env</code> (temp, hum, tilt, water, lux)</td></tr>
+    <tr><td>Time-series database</td><td>InfluxDB 2.x, measurement <code>garage_env</code> (temp, hum, tilt, water)</td></tr>
     <tr><td>Dashboard: real-time + history</td><td>Live updates over SSE + history charts read from InfluxDB</td></tr>
   </tbody>
 </table>

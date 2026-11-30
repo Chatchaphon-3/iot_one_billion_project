@@ -10,6 +10,7 @@ import { writeReading } from './tsdb.js';
 const T = config.thresholds;
 const PARK_SETTLE_MS = 3000; // distance must stay on one side of the threshold this long
 const AI_COOLDOWN_MS = 60000; // per anomaly type
+const DOOR_HYST_DEG = 10; // MPU-6050: once open, the door must come back below (DOOR_OPEN_DEG - this) to count as closed
 
 /** Emits 'state' (full live state) and 'event' (one event row) for the dashboard. */
 export const bus = new EventEmitter();
@@ -18,7 +19,7 @@ export const state = {
   online: { sensor: false, vision: false },
   env: { temp: null, hum: null, water: null, ts: null },
   tilt: { value: null, ts: null }, // SW-520D: 0 = normal, 1 = tilt/vibration detected
-  lux: null,
+  doorTilt: { angle: null, gyro: null, open: null, ts: null }, // MPU-6050 on the door leaf
   distance: { cm: null, zone: null, ts: null },
   door: 'unknown', // servo position reported by the sensor node
   light: 'off',
@@ -26,7 +27,7 @@ export const state = {
   alarm: { armed: store.getSetting('armed', false), alert: false }, // alert = red banner until acknowledged
   vision: { person: false, car: false, plate: null, conf: null, ts: null },
   parking: { occupied: false, plate: null, since: null, snapshot: null, sessionId: null },
-  alerts: { tilt: false, temp: false, water: false },
+  alerts: { tilt: false, temp: false, water: false, door: false }, // door = forced open while the servo says closed
 };
 
 let publish = () => {};
@@ -68,7 +69,7 @@ function addAnomaly(type, message, detail) {
   analyzeAnomaly({
     type,
     detail,
-    sensors: { env: state.env, tilt: state.tilt, lux: state.lux, door: state.door, vision: state.vision },
+    sensors: { env: state.env, tilt: state.tilt, door: state.door, doorTilt: state.doorTilt, vision: state.vision },
     imagePath: ev.snapshot ? path.join(config.dataDir, 'snapshots', ev.snapshot) : null,
   }).then((text) => {
     if (text) bus.emit('event', store.setAiMessage(ev.id, text));
@@ -98,7 +99,10 @@ function intrusion(reason) {
 
 // ---------- door (feature 5) ----------
 
+let doorChangedAt = 0; // last door command or reported change: the door is still moving for a moment
+
 export function commandDoor(action) {
+  doorChangedAt = Date.now();
   publish(TOPICS.cmdDoor, action);
   addEvent('door_cmd', 'info', action === 'open' ? 'สั่งเปิดประตูจาก dashboard' : 'สั่งปิดประตูจาก dashboard');
 }
@@ -107,11 +111,45 @@ export function onDoor({ state: door }) {
   if (door === state.door) return;
   const prev = state.door;
   state.door = door;
+  doorChangedAt = Date.now();
   emitState();
   if (prev === 'unknown') return; // first report after boot, not a real change
 
   if (door === 'open') addEvent('door_open', 'warning', 'ประตูโรงรถเปิด', { withSnapshot: true });
   else addEvent('door_close', 'info', 'ประตูโรงรถปิด');
+}
+
+// MPU-6050 on the door leaf (vision.py): angle from vertical, 0 = closed, ~90 = fully open.
+export function onDoorAngle({ angle, gyro }) {
+  if (angle == null) return;
+  const wasOpen = state.doorTilt.open;
+  const open = wasOpen ? angle > T.doorOpenDeg - DOOR_HYST_DEG : angle >= T.doorOpenDeg;
+  state.doorTilt = { angle, gyro: gyro ?? null, open, ts: Date.now() };
+  checkForcedDoor();
+  emitState();
+}
+
+// Break-in: the servo was told "closed" but the door leaf is physically tilted open,
+// so somebody pushed or pried it open. Raised whether or not ระบบกันขโมย is armed.
+function checkForcedDoor() {
+  const forced = state.door === 'closed' && state.doorTilt.open;
+  if (!forced) {
+    if (state.alerts.door) {
+      state.alerts.door = false;
+      addEvent('door_forced', 'info', 'ประตูกลับมาอยู่ในตำแหน่งปิด');
+    }
+    return;
+  }
+  if (state.alerts.door || Date.now() - doorChangedAt < T.doorGraceMs) return;
+  state.alerts.door = true;
+  const { angle, gyro } = state.doorTilt;
+  setAlert(true);
+  addAnomaly(
+    'door_forced',
+    `ขโมยเข้า! ประตูถูกเปิดทั้งที่ระบบสั่งปิดไว้ (เอียง ${angle}°)`,
+    `ระบบสั่งปิดประตูโรงรถไว้ (servo อยู่ตำแหน่งปิด) แต่เซนเซอร์ MPU-6050 ที่ติดบนบานประตูวัดได้ว่าประตูเอียงเปิด ${angle}° ` +
+      `(อัตราหมุน ${gyro ?? '-'}°/s) แปลว่ามีคนดัน/งัดประตูเปิดเอง ไม่ได้เปิดจากระบบ`
+  );
 }
 
 // ---------- environment (feature 2) ----------
@@ -162,17 +200,12 @@ export function onEnv(env) {
     hum: state.env.hum,
     water: state.env.water,
     tilt: state.tilt.value,
-    lux: state.lux,
   });
   if (env.temp != null)
     checkThreshold('temp', env.temp > T.tempHigh, `อุณหภูมิสูงผิดปกติ ${env.temp}°C`, 'อุณหภูมิกลับมาปกติ', false);
   if (env.water != null)
     checkThreshold('water', env.water > T.water, `ตรวจพบน้ำท่วมพื้นโรงรถ (ระดับ ${env.water})`, 'ระดับน้ำกลับมาปกติ', false);
   emitState();
-}
-
-export function onLux({ lux }) {
-  state.lux = lux;
 }
 
 // ---------- ceiling light (feature 6) ----------
@@ -190,11 +223,9 @@ function setLight(on) {
 function motion() {
   lastMotionAt = Date.now();
   if (state.lightMode !== 'auto' || state.light === 'on') return;
-  // Only check darkness before switching on: once the lamp is on it brightens the room itself.
-  if (state.lux == null || state.lux < T.luxDark) {
-    setLight(true);
-    addEvent('light', 'info', 'เปิดไฟเพดานอัตโนมัติ (ตรวจพบคน/รถ)');
-  }
+  // No light sensor any more (the I2C slot is the door MPU-6050): any motion turns it on.
+  setLight(true);
+  addEvent('light', 'info', 'เปิดไฟเพดานอัตโนมัติ (ตรวจพบคน/รถ)');
 }
 
 export function setLightMode(mode) {

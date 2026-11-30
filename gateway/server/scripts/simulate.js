@@ -1,7 +1,8 @@
 // Fake sensor node + vision service for testing the server/dashboard without hardware.
 //   node scripts/simulate.js [mqtt://host:1883]
 // Scenario loops every ~60 s: car drives in -> parks -> leaves. Door follows dashboard commands.
-// Type in the terminal:  s = tilt/vibration detected (SW-520D),  p = person seen (intrusion if anti-theft is on)
+// Type in the terminal:  s = tilt/vibration detected (SW-520D),  p = person seen (intrusion if anti-theft is on),
+//                        f = door forced open for 10 s (MPU-6050 tilts while the servo stays closed)
 import readline from 'node:readline';
 import mqtt from 'mqtt';
 
@@ -24,6 +25,7 @@ let tilt = 0;
 let door = 'closed';
 let light = 'off';
 let person = false;
+let forced = false; // door pushed open by hand, servo still closed
 
 sensor.on('connect', () => {
   console.log('[sim] sensor node connected to', url);
@@ -74,8 +76,9 @@ setInterval(() => {
   else cm = 120;
   pub(sensor, 'garage/sensor/distance', { cm: +cm.toFixed(1), zone: zone(cm) });
 
-  const lux = light === 'on' ? 320 : 12; // dark garage unless the ceiling light is on
-  pub(vision, 'garage/gateway/lux', { lux });
+  // MPU-6050 on the door leaf: ~0 deg closed, ~85 deg open
+  const angle = door === 'open' || forced ? 85 : 1.5;
+  pub(vision, 'garage/gateway/door_angle', { angle: +(angle + Math.random()).toFixed(1), gyro: forced ? 40 : 0.5 });
   pub(vision, 'garage/gateway/vision', { person, car, fps: 6.5 });
 }, 500);
 
@@ -91,5 +94,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }, 3000);
   }
   if (k === 'p') { person = !person; console.log('[sim] person', person); }
+  if (k === 'f') {
+    forced = true;
+    console.log('[sim] door forced open (MPU-6050 tilted, servo closed)');
+    setTimeout(() => { forced = false; }, 10000);
+  }
 });
-console.log('[sim] keys: s=tilt/vibration, p=toggle person');
+console.log('[sim] keys: s=tilt/vibration, p=toggle person, f=force the door open');
