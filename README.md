@@ -25,7 +25,7 @@ iot/
 | # | Feature | How |
 |---|---------|-----|
 | 1 | See the parked car on the dashboard (live video + photo + parking session) | `vision.py` streams annotated MJPEG to the browser and publishes `{person,car}` on MQTT; when the ultrasonic distance settles below `PARKED_CM` the server pulls the current frame from `vision.py` and saves it in `snapshots/` |
-| 2 | Garage air quality on the dashboard (humidity, temperature, smoke) | DHT22 + MQ-2 → `garage/sensor/env` → InfluxDB/SQLite → live tiles + history charts |
+| 2 | Garage conditions on the dashboard (temperature, humidity, tilt/vibration) | DHT22 + SW-520D → `garage/sensor/env` + `garage/sensor/tilt` → InfluxDB/SQLite → live tiles + history charts |
 | 3 | Anti-theft alert, garage open/close log | every door open/close is logged in กิจกรรมล่าสุด. If **ระบบกันขโมย** is on and the camera sees a person, the dashboard shows a red alert, a snapshot is saved and Gemini analyses the frame |
 | 4 | LEDs that help you park without hitting the wall | runs locally on the ESP32: green > 15 cm, yellow 6–15 cm, blinking red < 6 cm (`config.h`) |
 | 5 | Open/close the door from the dashboard | `POST /api/door` → `garage/cmd/door` → SG90 servo |
@@ -35,7 +35,8 @@ iot/
 
 | Topic | Direction | Payload | Purpose |
 |-------|-----------|---------|---------|
-| `garage/sensor/env` | ESP32 → server | `{"temp":28.4,"hum":61,"smoke":412,"water":95}` every 5 s | air quality and flood level, stored as a time series |
+| `garage/sensor/env` | ESP32 → server | `{"temp":28.4,"hum":61,"water":95}` every 5 s | temperature, humidity and flood level, stored as a time series |
+| `garage/sensor/tilt` | ESP32 → server | `{"tilt":0}` (0 = normal, 1 = tilt/vibration detected) every 5 s | SW-520D switch → live tile, alert and history chart |
 | `garage/sensor/distance` | ESP32 → server | `{"cm":12.3,"zone":"yellow"}` on change / 2 s | parking position → parked/empty detection, motion |
 | `garage/sensor/door` | ESP32 → server | `{"state":"open"}` retained | door state (servo position) for the open/close log |
 | `garage/sensor/actuators` | ESP32 → server | `{"door","light"}` retained | actual actuator state |
@@ -56,7 +57,7 @@ npm start                     # http://localhost:3000
 npm run simulate              # in a second terminal: fake ESP32 + camera
 ```
 
-The simulator drives a car in and out every minute. Type `s` + Enter for a smoke spike, or `p` to toggle "person seen" (turn ระบบกันขโมย on first to get the intrusion alert).
+The simulator drives a car in and out every minute. Type `s` + Enter to trigger the SW-520D tilt/vibration state (0 → 1 → 0), or `p` to toggle "person seen" (turn ระบบกันขโมย on first to get the intrusion alert).
 
 The simulator does not produce video, so the camera card shows "ไม่มีภาพจากกล้อง". To see a live picture without torch installed, run the vision service with detection off:
 
@@ -127,7 +128,7 @@ Get a Gemini API key at https://aistudio.google.com/apikey. Without one, alerts 
 |---------|-------|---------|
 | `YELLOW_CM`, `RED_CM` | `config.h` | parking LED zones |
 | `PARKED_CM` | `.env` | the car counts as parked when it stays closer than this for 3 s. Must be below the empty-garage distance |
-| `SMOKE_THRESHOLD`, `WATER_THRESHOLD`, `TEMP_HIGH_C` | `.env` | dashboard alerts and Gemini analysis. Check your raw MQ-2 value in clean air first |
+| `WATER_THRESHOLD`, `TEMP_HIGH_C` | `.env` | dashboard alerts and Gemini analysis. `tilt` has no threshold: any `1` from the SW-520D raises the alert |
 | `LUX_DARK`, `LIGHT_TIMEOUT_S` | `.env` | auto ceiling light |
 | `--imgsz`, `--conf` | `vision.py` | speed vs accuracy on the Pi |
 | `--stream-width`, `--jpeg-quality`, `--max-fps` | `vision.py` | video bandwidth (default 960 px, q72, 15 fps) |

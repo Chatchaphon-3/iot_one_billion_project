@@ -14,7 +14,7 @@
     <div class="pills">
       <span class="pill" id="pill-door"><i></i><span>สถานะโรงรถ: –</span></span>
       <span class="pill" id="pill-temp"><i></i><span>อุณหภูมิ: –</span></span>
-      <span class="pill" id="pill-smoke"><i></i><span>ควัน: –</span></span>
+      <span class="pill" id="pill-tilt"><i></i><span>การสั่น: –</span></span>
       <span class="pill" id="pill-sensor"><i></i><span>Sensor node</span></span>
       <span class="pill" id="pill-vision"><i></i><span>กล้อง</span></span>
     </div>
@@ -73,7 +73,7 @@
     <section class="tiles">
       <div class="tile"><span class="label">อุณหภูมิ</span><span class="value" id="v-temp">–</span></div>
       <div class="tile"><span class="label">ความชื้น</span><span class="value" id="v-hum">–</span></div>
-      <div class="tile"><span class="label">ควัน/แก๊ส (MQ-2)</span><span class="value" id="v-smoke">–</span></div>
+      <div class="tile"><span class="label">การสั่น/การเอียง (SW-520D)</span><span class="value" id="v-tilt">–</span></div>
       <div class="tile"><span class="label">ระดับน้ำ</span><span class="value" id="v-water">–</span></div>
       <div class="tile"><span class="label">ความสว่าง (BH1750)</span><span class="value" id="v-lux">–</span></div>
       <div class="tile">
@@ -115,7 +115,7 @@
 
     <section class="card charts-card">
       <div class="charts-head">
-        <h2>คุณภาพอากาศในโรงรถ</h2>
+        <h2>สภาพแวดล้อมในโรงรถ</h2>
         <div class="seg" id="range">
           <button data-min="60">1 ชม.</button>
           <button data-min="360">6 ชม.</button>
@@ -125,7 +125,7 @@
       <div class="charts" id="charts">
         <figure class="chart" data-key="temp"><figcaption>อุณหภูมิ (°C)</figcaption><div class="plot"></div></figure>
         <figure class="chart" data-key="hum"><figcaption>ความชื้น (%)</figcaption><div class="plot"></div></figure>
-        <figure class="chart" data-key="smoke"><figcaption>ควัน/แก๊ส (MQ-2, ADC)</figcaption><div class="plot"></div></figure>
+        <figure class="chart" data-key="tilt"><figcaption>การสั่น/การเอียง (SW-520D) · 0 = ปกติ, 1 = ตรวจพบ</figcaption><div class="plot"></div></figure>
       </div>
       <div class="tooltip" id="tooltip" hidden></div>
       <details class="table-view">

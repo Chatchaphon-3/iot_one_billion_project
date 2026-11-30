@@ -41,7 +41,6 @@ export const config = {
 
   thresholds: {
     tempHigh: num('TEMP_HIGH_C', 45),
-    smoke: num('SMOKE_THRESHOLD', 1800),
     water: num('WATER_THRESHOLD', 1500),
     luxDark: num('LUX_DARK', 50),
     lightTimeoutMs: num('LIGHT_TIMEOUT_S', 60) * 1000,
@@ -52,6 +51,7 @@ export const config = {
 export const TOPICS = {
   // sensor node (ESP32) -> gateway
   env: 'garage/sensor/env',
+  tilt: 'garage/sensor/tilt', // SW-520D tilt/vibration switch: {tilt: 0|1}
   distance: 'garage/sensor/distance',
   door: 'garage/sensor/door',
   sensorStatus: 'garage/sensor/status',

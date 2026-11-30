@@ -17,7 +17,7 @@
   --info: #2a78d6;
   --series-temp: #2a78d6;
   --series-hum: #eb6834;
-  --series-smoke: #4a3aa7;
+  --series-tilt: #4a3aa7;
   --led-off: #d9d9d4;
 }
 @media (prefers-color-scheme: dark) {
@@ -36,7 +36,7 @@
     --info: #3987e5;
     --series-temp: #3987e5;
     --series-hum: #d95926;
-    --series-smoke: #9085e9;
+    --series-tilt: #9085e9;
     --led-off: #3a3a36;
   }
 }
@@ -55,7 +55,7 @@
   --info: #3987e5;
   --series-temp: #3987e5;
   --series-hum: #d95926;
-  --series-smoke: #9085e9;
+  --series-tilt: #9085e9;
   --led-off: #3a3a36;
 }
 

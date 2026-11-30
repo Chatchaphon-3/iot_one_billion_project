@@ -12,14 +12,14 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS readings (
     id INTEGER PRIMARY KEY,
     ts INTEGER NOT NULL,
-    temp REAL, hum REAL, smoke INTEGER, water INTEGER, lux REAL
+    temp REAL, hum REAL, water INTEGER, tilt INTEGER, lux REAL
   );
   CREATE INDEX IF NOT EXISTS idx_readings_ts ON readings(ts);
 
   CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     ts INTEGER NOT NULL,
-    type TEXT NOT NULL,          -- parked, left, door_open, door_close, intrusion, smoke, ...
+    type TEXT NOT NULL,          -- parked, left, door_open, door_close, intrusion, tilt, ...
     severity TEXT NOT NULL,      -- info | warning | critical
     message TEXT NOT NULL,
     ai_message TEXT,
@@ -38,9 +38,15 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 `);
 
+// Older garage.db files have a `smoke` column instead (MQ-2, removed): add `tilt`.
+// The old column is left in place; nothing reads it any more.
+if (!db.prepare('PRAGMA table_info(readings)').all().some((c) => c.name === 'tilt')) {
+  db.exec('ALTER TABLE readings ADD COLUMN tilt INTEGER');
+}
+
 const stmts = {
   insertReading: db.prepare(
-    'INSERT INTO readings (ts, temp, hum, smoke, water, lux) VALUES (@ts, @temp, @hum, @smoke, @water, @lux)'
+    'INSERT INTO readings (ts, temp, hum, water, tilt, lux) VALUES (@ts, @temp, @hum, @water, @tilt, @lux)'
   ),
   insertEvent: db.prepare(
     'INSERT INTO events (ts, type, severity, message, snapshot) VALUES (@ts, @type, @severity, @message, @snapshot)'
@@ -96,7 +102,7 @@ export const store = {
       .prepare(
         `SELECT (ts / @bucket) * @bucket AS ts,
                 ROUND(AVG(temp), 1) AS temp, ROUND(AVG(hum), 1) AS hum,
-                ROUND(AVG(smoke)) AS smoke, ROUND(AVG(water)) AS water, ROUND(AVG(lux), 1) AS lux
+                ROUND(AVG(tilt)) AS tilt, ROUND(AVG(water)) AS water, ROUND(AVG(lux), 1) AS lux
          FROM readings WHERE ts >= @sinceTs
          GROUP BY ts / @bucket ORDER BY ts`
       )
