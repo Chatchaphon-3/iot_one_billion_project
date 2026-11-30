@@ -34,7 +34,13 @@ ${imagePath ? 'แนบภาพจากกล้องในโรงรถ �
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.gemini.apiKey },
       body: JSON.stringify({
         contents: [{ role: 'user', parts }],
-        generationConfig: { temperature: 0.3, maxOutputTokens: 300 },
+        generationConfig: {
+          temperature: 0.3,
+          // Thinking tokens count against this limit, so leave plenty of room for the answer.
+          maxOutputTokens: 2048,
+          // Gemini 3.x thinks by default; keep it light so alerts stay fast.
+          ...(config.gemini.model.startsWith('gemini-3') && { thinkingConfig: { thinkingLevel: 'low' } }),
+        },
       }),
       signal: AbortSignal.timeout(20000),
     });
@@ -59,6 +65,11 @@ ${imagePath ? 'แนบภาพจากกล้องในโรงรถ �
       // Blocked by a safety filter, or the answer was empty: say why instead of failing silently.
       const reason = json.promptFeedback?.blockReason || candidate?.finishReason || 'unknown';
       console.error(`[gemini] empty response for ${type} (${reason}): ${body.slice(0, 300)}`);
+      return null;
+    }
+
+    if (candidate.finishReason === 'MAX_TOKENS') {
+      console.error(`[gemini] truncated response for ${type} (MAX_TOKENS): ${text}`);
       return null;
     }
 

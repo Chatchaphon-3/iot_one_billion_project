@@ -77,7 +77,7 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 
 - **Added InfluxDB** because rubric item 12 asks for a *time-series* DB. SQLite is kept for events and sessions.
 - **The parking LEDs run locally on the ESP32** so they react instantly even when offline. The server decides parked/empty from the distance (under `PARKED_CM` for 3 s).
 - **Licence-plate reading removed** (Jirayut, commit 67e8666): `vision.py` only detects people and cars. The server and dashboard still accept an optional `plate` field, so the ทะเบียน row just shows "–".
-- **Gemini model** comes from `GEMINI_MODEL` in `.env` (default `gemini-2.5-flash`). Without a key, alerts still work with template messages.
+- **Gemini model** comes from `GEMINI_MODEL` in `.env` (default `gemini-3.8-flash`). Without a key, alerts still work with template messages.
 - **The dashboard UI is in Thai**, to match the mockup.
 - **Video is streamed, not shared through a file** (decision after the plate removal): the vision service owns the camera and serves annotated MJPEG on `:8000`; the browser opens that URL directly, so Express is not in the video path. For photos the server polls `VISION_URL/snapshot.jpg` once a second into memory and copies that buffer into `data/snapshots/` when an event needs one. The old `gateway/data/latest.jpg` handoff is gone. `GET /camera/latest.jpg` still exists as the dashboard's fallback (last still in memory).
 

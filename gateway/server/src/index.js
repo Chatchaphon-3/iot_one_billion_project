@@ -150,4 +150,11 @@ logic.bus.on('state', () => {
 logic.bus.on('event', (ev) => send('event', ev));
 setInterval(() => send('ping', Date.now()), 25000);
 
-app.listen(config.port, () => console.log(`[http] dashboard on http://localhost:${config.port}`));
+app.listen(config.port, (err) => {
+  // Without this, a second copy keeps running on MQTT (double events, stale config) with no dashboard.
+  if (err) {
+    console.error(`[http] cannot listen on :${config.port}: ${err.message} (is another server already running?)`);
+    process.exit(1);
+  }
+  console.log(`[http] dashboard on http://localhost:${config.port}`);
+});
