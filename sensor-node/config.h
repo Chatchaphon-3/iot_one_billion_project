@@ -5,7 +5,7 @@
 #else
 #error "Copy secrets.example.h to secrets.h and put your WiFi name and password in it"
 #endif
-#define MQTT_HOST     "192.168.1.50"   // Raspberry Pi IP address (run `hostname -I` on the Pi)
+#define MQTT_HOST     "192.168.1.44"   // Raspberry Pi IP address (run `hostname -I` on the Pi)
 #define MQTT_PORT     1883
 
 #define USE_NETWORK   1   // 0 = sensors only (no WiFi/MQTT), 1 = connect to WiFi + MQTT
