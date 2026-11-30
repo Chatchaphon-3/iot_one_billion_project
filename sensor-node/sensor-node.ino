@@ -1,148 +1,309 @@
 // Smart Garage - Sensor node (ESP32-S3 N16R8)
-// Arduino IDE board: "ESP32S3 Dev Module", Flash Size 16MB, PSRAM "OPI PSRAM" (or Disabled).
-// If Serial Monitor stays empty while plugged into the native "USB" port,
-// set Tools -> "USB CDC On Boot" -> Enabled, or use the "COM"/UART port.
+// Same sensors, pins and servo tuning as the bench test in tests/all-sensors-pio, plus WiFi + MQTT.
+// Build with PlatformIO (platformio.ini in this folder) or Arduino IDE: "ESP32S3 Dev Module",
+// Flash 16MB, PSRAM "OPI PSRAM", USB CDC On Boot "Enabled" (serial on the native USB port).
 //
-// Sensors:   HC-SR04 ultrasonic, DHT22, MQ-2, water level
-// Actuators: WS2812B x3 parking LEDs, SG90 servo door, relay ceiling light
+// Sensors:   HC-SR04 ultrasonic, DHT11, SW-520D tilt/vibration switch, water level
+// Actuator:  360 continuous servo garage door (timed moves, soft start/stop)
 //
-// Libraries (Arduino Library Manager):
-//   PubSubClient (Nick O'Leary), ArduinoJson (Benoit Blanchon, v7),
-//   DHT sensor library + Adafruit Unified Sensor, Adafruit NeoPixel, ESP32Servo (Kevin Harrington)
+// Libraries: PubSubClient (Nick O'Leary), ArduinoJson v7 (Benoit Blanchon),
+//            DHT sensor library + Adafruit Unified Sensor. The servo uses the core's LEDC, no library.
 //
-// MQTT  publish:   garage/sensor/env       {"temp","hum","smoke","water"}   every 5 s
-//                  garage/sensor/distance  {"cm","zone"}                    on change / 2 s
-//                  garage/sensor/door      {"state":"open|closed"}          retained, servo position
-//                  garage/sensor/actuators {"door","light"}                 retained, on change
-//                  garage/sensor/status    online | offline (LWT)           retained
-//       subscribe: garage/cmd/door  open|close
-//                  garage/cmd/light on|off
-// Serial (115200): same commands typed as "door open", "door close", "light on", "light off"
+// MQTT  publish:   garage/sensor/env       {"temp","hum","water"}    every 5 s
+//                  garage/sensor/tilt      {"tilt":0|1}               on change + every 5 s
+//                  garage/sensor/distance  {"cm","zone"}              on change / 2 s
+//                  garage/sensor/door      {"state":"open|closed"}    retained, on change
+//                  garage/sensor/status    online | offline (LWT)     retained
+//       subscribe: garage/cmd/door  open | close
+//                  (garage/cmd/light is ignored: this build has no relay)
+//
+// Door state: there is no position sensor, so the node tracks it itself. It assumes the door is
+// CLOSED at power-up. "open" is reported as soon as an open move starts (the door is no longer
+// shut), "closed" only once a close move has finished.
+//
+// Serial commands (115200, type + Enter):
+//   door open | door close   same as the dashboard buttons (o / c for short)
+//   d            the door is closed now (after you fix its position by hand)
+//   x | 0        stop the servo          -100..100  run at that speed % (sign = direction)
+//   f N / b N    open / close direction for N ms (to tune DOOR_OPEN_MS / DOOR_CLOSE_MS)
+//   p N          servo stop pulse (us) if it creeps at stop
+//   t N          vibration threshold (edges/s)     v  vibration debug     m  mute status     ?  help
 
 #include <WiFi.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 #include <DHT.h>
-#include <Adafruit_NeoPixel.h>
-#include <ESP32Servo.h>
 #include "config.h"
+
+// Declared before any function: the .ino preprocessor puts prototypes right after the includes.
+enum DoorState { DOOR_CLOSED, DOOR_OPEN, DOOR_MOVING_UP, DOOR_MOVING_DOWN };
 
 WiFiClient net;
 PubSubClient mqtt(net);
-DHT dht(PIN_DHT, DHT22);
-Adafruit_NeoPixel leds(3, PIN_LEDS, NEO_GRB + NEO_KHZ800);
-Servo doorServo;
+DHT dht(PIN_DHT, DHT_TYPE);
 
 // ---------- state ----------
-float distanceCm = 999;
+const float NO_ECHO = 999;
+float distanceCm = NO_ECHO;
 const char *zone = "green";
-float temp = NAN, hum = NAN;
-int smoke = 0, water = 0;
-bool doorOpenCmd = false;   // servo position
-bool lightOn = false;
+float tempC = NAN, humPct = NAN;
+int dhtOk = 0, dhtFail = 0;
+int water = 0;
+int vibRate = 0;          // edges in the last second
+int tilt = 0;             // 0 = still, 1 = shaken/tilted (held VIB_HOLD_MS)
+int vibThreshold = VIB_THRESHOLD;
+bool vibDebug = false, muted = false;
 
-unsigned long lastEnv = 0, lastDist = 0, lastDistPub = 0, lastLog = 0, lastReconnect = 0;
+unsigned long lastDist = 0, lastDistPub = 0, lastDht = 0, lastEnv = 0, lastVib = 0, lastLog = 0, lastReconnect = 0;
 float lastPubCm = -100;
 const char *lastPubZone = "";
+int lastPubTilt = -1;
 
-// ---------- helpers ----------
+// ================= MQTT helpers =================
 void publishJson(const char *topic, JsonDocument &doc, bool retain = false) {
+  if (!mqtt.connected()) return;
   char buf[200];
   size_t n = serializeJson(doc, buf);
   mqtt.publish(topic, (const uint8_t *)buf, n, retain);
 }
 
-void publishActuators() {
+void publishTilt() {
   JsonDocument doc;
-  doc["door"] = doorOpenCmd ? "open" : "closed";
-  doc["light"] = lightOn ? "on" : "off";
-  publishJson("garage/sensor/actuators", doc, true);
+  doc["tilt"] = tilt;
+  publishJson("garage/sensor/tilt", doc);
+  lastPubTilt = tilt;
 }
 
-// No door sensor: the door state is the position the servo was told to go to.
-void publishDoor() {
+void publishEnv() {
   JsonDocument doc;
-  doc["state"] = doorOpenCmd ? "open" : "closed";
-  publishJson("garage/sensor/door", doc, true);
+  if (!isnan(tempC)) doc["temp"] = round(tempC * 10) / 10.0;
+  if (!isnan(humPct)) doc["hum"] = round(humPct * 10) / 10.0;
+  doc["water"] = water;
+  publishJson("garage/sensor/env", doc);
 }
 
-// ---------- actuators ----------
-void setDoor(bool open) {
-  doorOpenCmd = open;
-#if USE_SERVO
-  doorServo.write(open ? DOOR_OPEN_ANGLE : DOOR_CLOSED_ANGLE);
-#endif
-  publishDoor();
-  publishActuators();
-}
-
-void setLight(bool on) {
-  lightOn = on;
-#if USE_LIGHT
-  digitalWrite(PIN_RELAY, (on ^ RELAY_ACTIVE_LOW) ? HIGH : LOW);
-#endif
-  publishActuators();
-}
-
-// Parking aid (feature 4): runs locally so it reacts instantly, even offline.
-void updateLeds() {
-  leds.clear();
-  if (strcmp(zone, "green") == 0) leds.setPixelColor(0, leds.Color(0, 255, 0));
-  else if (strcmp(zone, "yellow") == 0) leds.setPixelColor(1, leds.Color(255, 160, 0));
-  else if ((millis() / 250) % 2) leds.setPixelColor(2, leds.Color(255, 0, 0));  // blinking red = STOP
-  leds.show();
-}
-
-// ---------- sensors ----------
-float readUltrasonicOnce() {
+// ================= ultrasonic =================
+float readOnce() {
   digitalWrite(PIN_TRIG, LOW);
   delayMicroseconds(2);
   digitalWrite(PIN_TRIG, HIGH);
   delayMicroseconds(10);
   digitalWrite(PIN_TRIG, LOW);
-  unsigned long us = pulseIn(PIN_ECHO, HIGH, 25000);  // ~4 m max
-  return us == 0 ? 999 : us * 0.0343f / 2;
+  unsigned long us = pulseIn(PIN_ECHO, HIGH, 25000);  // ~4 m max, 0 = no echo
+  return us == 0 ? NO_ECHO : us * 0.0343f / 2;
 }
 
-float readDistance() {
-  // median of 3 rejects the odd spurious echo
-  float a = readUltrasonicOnce(); delay(5);
-  float b = readUltrasonicOnce(); delay(5);
-  float c = readUltrasonicOnce();
+float readDistance() {               // median of 3 kills single bad echoes
+  float a = readOnce(); delay(5);
+  float b = readOnce(); delay(5);
+  float c = readOnce();
   return max(min(a, b), min(max(a, b), c));
 }
 
-// ---------- commands (MQTT or Serial) ----------
-void handleCommand(const String &what, const String &arg) {
-  if (what == "door") setDoor(arg == "open");
-  else if (what == "light") setLight(arg == "on");
-  else return;
-  Serial.printf("[cmd] %s %s\n", what.c_str(), arg.c_str());
+// ================= DHT11 =================
+void readDht() {                     // DHT11 needs >= 1 s between reads
+  float t = dht.readTemperature();
+  float h = dht.readHumidity();
+  if (isnan(t) || isnan(h)) {
+    dhtFail++;
+    if (dhtFail == 3 && dhtOk == 0)
+      Serial.println("  ! DHT: no reading. Check VCC on 3V3, DATA on GPIO15, 10k pull-up (bare sensor).");
+    return;                          // keep the last good values
+  }
+  dhtOk++;
+  tempC = t;
+  humPct = h;
 }
 
-void onMqtt(char *topic, byte *payload, unsigned int len) {
-  String t(topic), msg;
-  for (unsigned int i = 0; i < len; i++) msg += (char)payload[i];
-  msg.trim();
-  if (t.startsWith("garage/cmd/")) handleCommand(t.substring(11), msg);
-}
+// ================= SW-520D =================
+volatile unsigned long vibEdges = 0;  // total edges since boot (ISR)
+volatile unsigned long vibLastUs = 0;
+unsigned long vibPrevTotal = 0;
+unsigned long vibLastHit = 0;         // millis() of the last second over the threshold
 
-void readSerial() {
-  static String line;
-  while (Serial.available()) {
-    char c = Serial.read();
-    if (c == '\n' || c == '\r') {
-      line.trim();
-      int sp = line.indexOf(' ');
-      if (sp > 0) handleCommand(line.substring(0, sp), line.substring(sp + 1));
-      line = "";
-    } else {
-      line += c;
-    }
+void IRAM_ATTR onVibEdge() {
+  unsigned long now = micros();
+  if (now - vibLastUs >= VIB_DEBOUNCE_US) {
+    vibEdges++;
+    vibLastUs = now;
   }
 }
 
-// ---------- network ----------
+void readVibration() {               // call once per second
+  noInterrupts();
+  unsigned long total = vibEdges;
+  interrupts();
+  vibRate = total - vibPrevTotal;
+  vibPrevTotal = total;
+  if (vibRate >= vibThreshold) vibLastHit = millis();
+  tilt = (vibLastHit && millis() - vibLastHit < VIB_HOLD_MS) ? 1 : 0;
+}
+
+// ================= water level =================
+int readWater() {                    // average 16 samples, 0..4095
+  long sum = 0;
+  for (int i = 0; i < 16; i++) { sum += analogRead(PIN_WATER); delay(1); }
+  return sum / 16;
+}
+
+// ================= 360 servo door =================
+const int SERVO_BITS = 14;
+int stopUs = SERVO_STOP_US;
+int speedPct = 0;
+int moveTarget = 0;                  // % at full speed, signed (servo terms)
+unsigned long moveStart = 0, moveDur = 0;  // moveDur 0 = no timed move
+int afterMovePct = 0;                // speed to leave on when the move ends (hold)
+DoorState doorState = DOOR_CLOSED;   // assumes the door is closed at power-up
+const char *doorName[] = {"closed", "open", "opening", "closing"};
+
+// What the server sees: only a finished close counts as "closed".
+const char *doorReported() { return doorState == DOOR_CLOSED ? "closed" : "open"; }
+
+void publishDoor() {
+  JsonDocument doc;
+  doc["state"] = doorReported();
+  publishJson("garage/sensor/door", doc, true);
+}
+
+void setDoorState(DoorState s) {
+  bool changed = strcmp(doorReported(), s == DOOR_CLOSED ? "closed" : "open") != 0;
+  doorState = s;
+  if (changed) publishDoor();
+}
+
+void writeSpeed(int pct) {           // no printing: called every 20 ms while ramping
+  speedPct = constrain(pct, -100, 100);
+  int us = stopUs + speedPct * SERVO_SPAN_US / 100;
+  ledcWrite(PIN_SERVO, (uint32_t)us * ((1 << SERVO_BITS) - 1) / 20000);  // 50 Hz = 20 ms
+}
+
+void setSpeed(int pct) {
+  writeSpeed(pct);
+  Serial.printf("servo: speed %4d %%  (pulse %d us)%s\n", speedPct,
+                stopUs + speedPct * SERVO_SPAN_US / 100, speedPct == 0 ? "  STOP" : "");
+}
+
+// pct is in DOOR terms: + = open, - = close
+void startMove(int pct, long ms, int holdPct) {
+  if (ms <= 0) { Serial.println("Time must be > 0 ms"); return; }
+  moveTarget = pct * DOOR_DIR;
+  moveStart = millis();
+  moveDur = ms;
+  afterMovePct = holdPct * DOOR_DIR;
+  Serial.printf("servo: %s at %d %% for %ld ms (ramp %d ms)\n",
+                pct > 0 ? "OPEN dir" : "CLOSE dir", abs(pct), ms, RAMP_MS);
+}
+
+void updateMove() {                  // ramps speed up, holds, ramps down
+  if (!moveDur) return;
+  static unsigned long lastStep = 0;
+  unsigned long e = millis() - moveStart;
+  if (e >= moveDur) {
+    moveDur = 0;
+    setSpeed(afterMovePct);
+    if (doorState == DOOR_MOVING_UP)   setDoorState(DOOR_OPEN);
+    if (doorState == DOOR_MOVING_DOWN) setDoorState(DOOR_CLOSED);
+    Serial.printf("door: %s\n", doorName[doorState]);
+    return;
+  }
+  if (millis() - lastStep < 20) return;
+  lastStep = millis();
+  long ramp = min((long)RAMP_MS, (long)moveDur / 2);
+  long f = min(min((long)e, (long)(moveDur - e)), ramp);   // 0..ramp
+  int pct = ramp > 0 ? moveTarget * f / ramp : moveTarget;
+  if (pct == 0) pct = moveTarget > 0 ? 1 : -1;
+  writeSpeed(pct);
+}
+
+// Open / close from the dashboard (MQTT) or the serial monitor.
+void doorCommand(bool open) {
+  DoorState done = open ? DOOR_OPEN : DOOR_CLOSED;
+  DoorState going = open ? DOOR_MOVING_UP : DOOR_MOVING_DOWN;
+  if (doorState == done || doorState == going) {
+    Serial.printf("door: already %s\n", doorName[doorState]);
+    publishDoor();                   // re-sync the server in case it missed the last report
+    return;
+  }
+  long ms = open ? DOOR_OPEN_MS : DOOR_CLOSE_MS;
+  // Reversing halfway through a move: only travel back the part that was covered.
+  if (doorState == DOOR_MOVING_UP || doorState == DOOR_MOVING_DOWN) {
+    float covered = moveDur ? (float)(millis() - moveStart) / moveDur : 1;
+    ms = max(1L, (long)(ms * min(covered, 1.0f)));
+  }
+  Serial.printf("Door %s\n", open ? "OPEN" : "CLOSE");
+  setDoorState(going);
+  if (open) startMove(OPEN_SPEED, ms, HOLD_OPEN_PCT);
+  else      startMove(-CLOSE_SPEED, ms, 0);
+}
+
+// ================= commands =================
+void printHelp() {
+  Serial.println("Door: door open | door close | o | c | d   Servo: x | -100..100 | f N | b N | p N   "
+                 "Vibration: v | t N   Other: m (mute) | ?");
+}
+
+void onMqtt(char *topic, byte *payload, unsigned int len) {
+  String msg;
+  for (unsigned int i = 0; i < len; i++) msg += (char)payload[i];
+  msg.trim();
+  Serial.printf("[mqtt] %s %s\n", topic, msg.c_str());
+  if (strcmp(topic, "garage/cmd/door") == 0) {
+    if (msg == "open") doorCommand(true);
+    else if (msg == "close") doorCommand(false);
+  }
+}
+
+void handleLine(String in) {
+  in.trim();
+  if (in.isEmpty()) return;
+  in.toLowerCase();
+  if (in == "door open")  { doorCommand(true);  return; }
+  if (in == "door close") { doorCommand(false); return; }
+
+  char c = in[0];
+  long arg = in.substring(1).toInt();
+
+  if (c == 'm') { muted = !muted; Serial.println(muted ? "Status lines muted (m to unmute)" : "Status lines on"); return; }
+  if (c == '?') { printHelp(); return; }
+  if (c == 'v') { vibDebug = !vibDebug; Serial.println(vibDebug ? "Vibration debug ON" : "Vibration debug OFF"); return; }
+  if (c == 't') {
+    if (arg < 1 || arg > 1000) Serial.println("Threshold must be 1..1000 edges/s");
+    else { vibThreshold = arg; Serial.printf("Vibration threshold = %d edges/s\n", vibThreshold); }
+    return;
+  }
+  if (c == 'o') { doorCommand(true);  return; }
+  if (c == 'c') { doorCommand(false); return; }
+  if (c == 'd') { moveDur = 0; setSpeed(0); setDoorState(DOOR_CLOSED); Serial.println("door: marked closed"); return; }
+
+  moveDur = 0;                                  // any other servo command cancels a timed move
+  if (doorState == DOOR_MOVING_UP || doorState == DOOR_MOVING_DOWN) setDoorState(DOOR_OPEN);  // stopped midway
+  if (c == 'x') setSpeed(0);
+  else if (isDigit(c) || c == '-' || c == '+') {
+    long v = in.toInt();
+    if (v < -100 || v > 100) Serial.println("Speed must be -100..100");
+    else setSpeed(v);
+  }
+  else if (c == 'f') startMove(OPEN_SPEED, arg, 0);
+  else if (c == 'b') startMove(-CLOSE_SPEED, arg, 0);
+  else if (c == 'p') {
+    if (arg < 1000 || arg > 2000) Serial.println("Stop pulse must be 1000..2000 us");
+    else { stopUs = arg; Serial.printf("Stop pulse = %d us\n", stopUs); setSpeed(speedPct); }
+  } else {
+    Serial.printf("Unknown: \"%s\"\n", in.c_str());
+    printHelp();
+  }
+}
+
+void readSerial() {                  // non-blocking line reader
+  static String line;
+  while (Serial.available()) {
+    char ch = Serial.read();
+    if (ch == '\n' || ch == '\r') { handleLine(line); line = ""; }
+    else line += ch;
+  }
+}
+
+// ================= network =================
 void ensureConnected() {
   if (WiFi.status() != WL_CONNECTED) return;  // WiFi auto-reconnects in the background
   if (mqtt.connected() || millis() - lastReconnect < 3000) return;
@@ -151,46 +312,58 @@ void ensureConnected() {
   if (mqtt.connect("garage-esp32", "garage/sensor/status", 1, true, "offline")) {
     Serial.println("ok");
     mqtt.publish("garage/sensor/status", "online", true);
-    mqtt.subscribe("garage/cmd/#");
+    mqtt.subscribe("garage/cmd/door");
     publishDoor();
-    publishActuators();
+    publishTilt();
+    publishEnv();
   } else {
     Serial.printf("failed rc=%d\n", mqtt.state());
   }
 }
 
+// ================= main =================
 void setup() {
   Serial.begin(115200);
+  delay(1500);                       // give the USB serial port time to come up
+  Serial.println("\n=== Smart Garage sensor node ===");
+  Serial.printf("HC-SR04 TRIG=GPIO%d ECHO=GPIO%d | DHT11 GPIO%d | SW-520D GPIO%d | water GPIO%d | servo GPIO%d\n",
+                PIN_TRIG, PIN_ECHO, PIN_DHT, PIN_VIB, PIN_WATER, PIN_SERVO);
+
   pinMode(PIN_TRIG, OUTPUT);
   pinMode(PIN_ECHO, INPUT);
-#if USE_LIGHT
-  pinMode(PIN_RELAY, OUTPUT);
-#endif
-  dht.begin();  // ADC default attenuation already covers 0-3.3 V
-  leds.begin();
-  leds.setBrightness(80);
-#if USE_SERVO
-  doorServo.setPeriodHertz(50);
-  doorServo.attach(PIN_SERVO, 500, 2400);
-#endif
-  setDoor(false);
-  setLight(false);
+  dht.begin();
+  analogReadResolution(12);                     // 0..4095, same scale as WATER_THRESHOLD on the server
+  analogSetPinAttenuation(PIN_WATER, ADC_11db); // water sensor runs on 3V3
+  pinMode(PIN_VIB, INPUT_PULLUP);               // bare switch needs it; harmless with a module
+  attachInterrupt(digitalPinToInterrupt(PIN_VIB), onVibEdge, CHANGE);
 
+  if (!ledcAttach(PIN_SERVO, 50, SERVO_BITS)) Serial.println("[FAIL] servo ledcAttach failed - check PIN_SERVO");
+  else setSpeed(0);                             // start STOPPED
+
+#if USE_NETWORK
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   Serial.printf("[wifi] connecting to %s\n", WIFI_SSID);
-
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
   mqtt.setCallback(onMqtt);
+#else
+  WiFi.mode(WIFI_OFF);
+  Serial.println("[wifi] USE_NETWORK=0: sensors only, no WiFi/MQTT");
+#endif
+  printHelp();
 }
 
 void loop() {
+#if USE_NETWORK
   ensureConnected();
   mqtt.loop();
+#endif
   readSerial();
+  updateMove();                      // timed door move: ramp up, run, ramp down, stop
   unsigned long now = millis();
 
+  // distance: read often, publish on change or every 2 s
   if (now - lastDist >= 150) {
     lastDist = now;
     distanceCm = readDistance();
@@ -207,30 +380,34 @@ void loop() {
     }
   }
 
-  if (now - lastEnv >= 5000 || lastEnv == 0) {
-    lastEnv = now;
-    float t = dht.readTemperature(), h = dht.readHumidity();
-    if (!isnan(t)) temp = t;
-    if (!isnan(h)) hum = h;
-    smoke = analogRead(PIN_MQ2);
-    water = analogRead(PIN_WATER);
-
-    if (mqtt.connected()) {
-      JsonDocument doc;
-      if (!isnan(temp)) doc["temp"] = round(temp * 10) / 10.0;
-      if (!isnan(hum)) doc["hum"] = round(hum * 10) / 10.0;
-      doc["smoke"] = smoke;
-      doc["water"] = water;
-      publishJson("garage/sensor/env", doc);
-    }
+  // vibration: count edges per second, publish tilt the moment it changes
+  if (now - lastVib >= 1000) {
+    lastVib = now;
+    readVibration();
+    if (tilt != lastPubTilt) publishTilt();
   }
 
-  updateLeds();
+  if (now - lastDht >= 2000) {       // DHT11 every 2 s
+    lastDht = now;
+    readDht();
+  }
 
-  if (now - lastLog >= 2000) {
+  if (now - lastEnv >= 5000) {       // env + tilt heartbeat every 5 s
+    lastEnv = now;
+    water = readWater();
+    publishEnv();
+    publishTilt();
+  }
+
+  if (now - lastLog >= 2000 && !muted) {
     lastLog = now;
-    Serial.printf("[sensor] dist=%.1fcm zone=%s temp=%.1f hum=%.1f smoke=%d water=%d door=%s | wifi=%s mqtt=%s\n",
-                  distanceCm, zone, temp, hum, smoke, water, doorOpenCmd ? "open" : "closed",
-                  WiFi.status() == WL_CONNECTED ? "ok" : "--", mqtt.connected() ? "ok" : "--");
+    if (vibDebug) {
+      Serial.printf("VIB %3d edges/s  pin %d  total %lu  thr %d  tilt %d\n",
+                    vibRate, digitalRead(PIN_VIB), vibPrevTotal, vibThreshold, tilt);
+    } else {
+      Serial.printf("[sensor] dist=%.1fcm %s temp=%.1f hum=%.1f water=%d tilt=%d door=%s servo=%d%% | wifi=%s mqtt=%s\n",
+                    distanceCm, zone, tempC, humPct, water, tilt, doorName[doorState], speedPct,
+                    WiFi.status() == WL_CONNECTED ? "ok" : "--", mqtt.connected() ? "ok" : "--");
+    }
   }
 }

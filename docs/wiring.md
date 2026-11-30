@@ -234,7 +234,7 @@ The SW-520D is a ball-type tilt switch: a small metal ball bridges two contacts 
 
 **Test it:** once the sensor-node sketch publishes `garage/sensor/tilt`, `tilt` reads `0` while the board sits level and `1` when you tilt or shake the switch. The module's onboard LED should change too; turn its trimmer if it is too sensitive or not sensitive enough.
 
-> **Sensor-node note.** The sketch in `sensor-node/` was intentionally not changed with the MQ-2 → SW-520D swap. It still does an `analogRead()` on GPIO4 and publishes `garage/sensor/env` with a `smoke` field. The gateway no longer reads that field: it expects `{"tilt":0|1}` on `garage/sensor/tilt`. The firmware must publish that topic before the dashboard tile shows a value.
+> **Sensor-node note.** The sketch in `sensor-node/` counts every edge on GPIO4 (interrupt, internal pull-up) and publishes `{"tilt":1}` on `garage/sensor/tilt` when at least `VIB_THRESHOLD` edges arrive in one second, held for `VIB_HOLD_MS` (both in `config.h`). It also sends the value every 5 s. Type `v` in the serial monitor to watch the raw edge count.
 
 ---
 
