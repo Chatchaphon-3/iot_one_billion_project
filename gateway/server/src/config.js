@@ -42,7 +42,10 @@ export const config = {
   thresholds: {
     tempHigh: num('TEMP_HIGH_C', 45),
     water: num('WATER_THRESHOLD', 1500),
-    luxDark: num('LUX_DARK', 50),
+    // MPU-6050 on the door: angle from vertical at which the door counts as open
+    doorOpenDeg: num('DOOR_OPEN_DEG', 30),
+    // After a door command / reported change, ignore servo-vs-MPU mismatch this long (door still moving)
+    doorGraceMs: num('DOOR_GRACE_S', 5) * 1000,
     lightTimeoutMs: num('LIGHT_TIMEOUT_S', 60) * 1000,
     parkedCm: num('PARKED_CM', 20),
   },
@@ -57,7 +60,7 @@ export const TOPICS = {
   sensorStatus: 'garage/sensor/status',
   actuators: 'garage/sensor/actuators',
   // vision service (Pi) -> server
-  lux: 'garage/gateway/lux',
+  doorAngle: 'garage/gateway/door_angle', // MPU-6050 on the door leaf: {angle, gyro}
   vision: 'garage/gateway/vision',
   visionStatus: 'garage/gateway/status',
   // server -> sensor node

@@ -36,14 +36,14 @@ flowchart LR
   subgraph PI["Raspberry Pi 5 · Gateway node"]
     direction TB
     BROKER{{"Mosquitto MQTT broker<br/>port 1883"}}
-    VIS["vision.py (Python, FastAPI)<br/>OpenCV + YOLO person/car<br/>MJPEG + still frames on :8000<br/>BH1750 reader"]
+    VIS["vision.py (Python, FastAPI)<br/>OpenCV + YOLO person/car<br/>MJPEG + still frames on :8000<br/>MPU-6050 door reader"]
     DATA[["data/ folder<br/>snapshots · garage.db"]]
     EXP["Express.js server (Node)<br/>REST + SSE dashboard<br/>rules: auto light, parking sessions,<br/>intrusion alert (armed + person), threshold alerts"]
-    INFLUX[("InfluxDB 2.x<br/>measurement garage_env<br/>temp, hum, tilt, water, lux")]
+    INFLUX[("InfluxDB 2.x<br/>measurement garage_env<br/>temp, hum, tilt, water")]
     SQL[("SQLite garage.db<br/>events, parking sessions, settings")]
   end
 
-  BH(["BH1750 light sensor<br/>I2C 0x23"])
+  BH(["MPU-6050 on the door<br/>I2C 0x68"])
   CAM(["USB webcam / Pi Camera"])
   GEM>"Gemini API (cloud)<br/>anomaly analysis + camera frame"]
   WEB["Dashboard in phone / PC browser<br/>live camera + parking photo, temp · humidity · tilt,<br/>live + history charts, door buttons,<br/>activity log, intrusion alert banner"]
@@ -54,7 +54,7 @@ flowchart LR
   %% ---------- MQTT ----------
   ESPMCU == "UPLINK<br/>garage/sensor/env {temp,hum,water}<br/>garage/sensor/tilt {tilt}<br/>garage/sensor/distance {cm,zone}<br/>garage/sensor/door {state} (servo position)<br/>garage/sensor/actuators {door,light}<br/>garage/sensor/status (LWT)" ==> BROKER
   BROKER -. "COMMANDS<br/>garage/cmd/door open#124;close<br/>garage/cmd/light on#124;off" .-> ESPMCU
-  VIS == "garage/gateway/vision {person,car}<br/>garage/gateway/lux {lux}<br/>garage/gateway/status" ==> BROKER
+  VIS == "garage/gateway/vision {person,car}<br/>garage/gateway/door_angle {angle,gyro}<br/>garage/gateway/status" ==> BROKER
   BROKER == "subscribe garage/sensor/* + garage/gateway/*" ==> EXP
   EXP -. "publish garage/cmd/*" .-> BROKER
 
@@ -99,7 +99,7 @@ All ESP32-S3 signal and power pins (3V3, 5V, GND) are on the left header J1, so 
 | WS2812B RGB LED ×3 (parking aid) | ESP32-S3 sensor node | `GPIO16` (data) | Actuator | Core · available |
 | SG90 micro servo (garage door) | ESP32-S3 sensor node | `GPIO17` | Actuator | Optional · not available yet |
 | Relay → ceiling light | ESP32-S3 sensor node | `GPIO18` | Actuator | Optional · not available yet |
-| BH1750 light sensor (I2C 0x23) | Raspberry Pi 5 gateway | SDA `GPIO2` (pin 3), SCL `GPIO3` (pin 5), 3.3V pin 1, GND pin 6 | Sensor | Core · available |
+| MPU-6050 accel/gyro on the door (I2C 0x68) | Raspberry Pi 5 gateway | SDA `GPIO2` (pin 3), SCL `GPIO3` (pin 5), 3.3V pin 1, GND pin 6 | Sensor | Core · available |
 | USB webcam / Pi Camera | Raspberry Pi 5 gateway | USB port / CSI connector | Sensor (camera) | Core · available |
 
 ## MQTT topics
@@ -113,7 +113,7 @@ All ESP32-S3 signal and power pins (3V3, 5V, GND) are on the left header J1, so 
 | ESP32 → gateway | `garage/sensor/actuators` | `{door,light}` |
 | ESP32 → gateway | `garage/sensor/status` | LWT online/offline |
 | vision.py → server | `garage/gateway/vision` | `{person,car,fps}` |
-| vision.py → server | `garage/gateway/lux` | `{lux}` |
+| vision.py → server | `garage/gateway/door_angle` | `{angle, gyro}` |
 | vision.py → server | `garage/gateway/status` | status |
 | server → ESP32 | `garage/cmd/door` | `open` \| `close` |
 | server → ESP32 | `garage/cmd/light` | `on` \| `off` |
@@ -125,16 +125,16 @@ All ESP32-S3 signal and power pins (3V3, 5V, GND) are on the left header J1, so 
 3. Anti-theft: camera intrusion alert (แจ้งเตือนกันขโมยเปิดปิดโรงรถ). When ระบบกันขโมย is armed and YOLO sees a person (`garage/gateway/vision`), Express raises a critical "ขโมยเข้า" alert (red dashboard banner), saves a snapshot and has Gemini analyse the frame. Every door open/close from the dashboard is logged in the activity feed.
 4. LED signals that help you park without hitting the wall (แสดงสัญญาณไฟช่วยจอดไม่ให้ชนผนัง). HC-SR04 → ESP32 local logic → WS2812B green / yellow / red (works offline).
 5. Open/close the door from the dashboard (สั่งเปิดปิดประตูใน dashboard). Button → REST → Express → `garage/cmd/door` → SG90 servo (optional). The servo position comes back on `garage/sensor/door`.
-6. Ceiling light turns on automatically when a person or car comes in (เปิดไฟอัตโนมัติเมื่อมี คน/รถ เข้า). `garage/gateway/vision` (+ BH1750 lux) → Express rule → `garage/cmd/light on` → relay (optional).
+6. Ceiling light turns on automatically when a person or car comes in (เปิดไฟอัตโนมัติเมื่อมี คน/รถ เข้า). `garage/gateway/vision` → Express rule → `garage/cmd/light on` → relay (optional).
 
 ## Rubric coverage · เกณฑ์การให้คะแนน
 
 | Requirement | How Smart Garage meets it |
 |---|---|
-| ≥ 5 sensor types | 6 types: ultrasonic HC-SR04, DHT22, SW-520D, water level (ESP32); BH1750, camera (Pi) |
-| I2C sensor | BH1750 on the Raspberry Pi 5 (SDA GPIO2 / SCL GPIO3, address 0x23) |
+| ≥ 5 sensor types | 6 types: ultrasonic HC-SR04, DHT22, SW-520D, water level (ESP32); MPU-6050, camera (Pi) |
+| I2C sensor | MPU-6050 on the Raspberry Pi 5 (SDA GPIO2 / SCL GPIO3, address 0x68) |
 | ≥ 2 sensors on the sensor node | ESP32: HC-SR04, DHT22, SW-520D, water level |
-| ≥ 2 sensors on the gateway | Raspberry Pi 5: BH1750 + camera |
+| ≥ 2 sensors on the gateway | Raspberry Pi 5: MPU-6050 + camera |
 | Actuators (incl. motor) | WS2812B LEDs, SG90 servo (the motor; recommended so the motor requirement is clearly met), relay → ceiling light |
 | Camera | USB webcam or Pi Camera (CSI) on the Pi |
 | Image processing / detection | `vision.py`: OpenCV + YOLO (person / car) |
@@ -142,5 +142,5 @@ All ESP32-S3 signal and power pins (3V3, 5V, GND) are on the left header J1, so 
 | Image output changes system behaviour | Car → parking log / session + snapshot; person → ceiling light on, intrusion alert "ขโมยเข้า" (when armed) |
 | MQTT with ≥ 3 topics | 11 topics: 6 × `garage/sensor/*`, 3 × `garage/gateway/*`, 2 × `garage/cmd/*` on Mosquitto :1883 |
 | On-premise server | Express.js on the Raspberry Pi 5 |
-| Time-series database | InfluxDB 2.x, measurement `garage_env` (temp, hum, tilt, water, lux) |
+| Time-series database | InfluxDB 2.x, measurement `garage_env` (temp, hum, tilt, water) |
 | Dashboard: real-time + history | Live updates over SSE + history charts read from InfluxDB |

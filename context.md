@@ -38,7 +38,7 @@ Don't use these on the S3: GPIO26–37 (flash + octal PSRAM), 0/3/45/46 (boot st
 
 | Part | Type | Connection |
 |---|---|---|
-| BH1750 light sensor | sensor (I2C, 0x23) | SDA pin 3, SCL pin 5, 3V3 pin 1, GND pin 6 |
+| MPU-6050 (GY-521) on the door leaf | sensor (I2C, 0x68) | SDA pin 3, SCL pin 5, 3V3 pin 1, GND pin 6 |
 | USB webcam or Pi Camera | sensor | USB / CSI |
 
 Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 1 × 10 kΩ, plus one 470–1000 µF capacitor at the LEDs. The user currently has only **one resistor**: it goes in series on ECHO; the 330 Ω and the DHT pull-up are skipped. The SW-520D replaces the MQ-2 and needs **no divider and no warm-up** (it is a dry-contact switch / 3.3 V module), so the 10k/20k pair is no longer used.
@@ -46,7 +46,7 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 1 × 10 kΩ, 
 ## Software on the Pi
 
 - **Mosquitto**: MQTT broker on port 1883.
-- **`gateway/vision/vision.py`**: camera → YOLO (yolo11n, person/car), served as **FastAPI** on port 8000: `/stream` (MJPEG, the dashboard plays it directly), `/snapshot.jpg` (still for event photos), `/health`. It also reads the BH1750. No plate reading, and it writes nothing to disk.
+- **`gateway/vision/vision.py`**: camera → YOLO (yolo11n, person/car), served as **FastAPI** on port 8000: `/stream` (MJPEG, the dashboard plays it directly), `/snapshot.jpg` (still for event photos), `/health`. It also reads the MPU-6050 on the door (`garage/gateway/door_angle`); the server flags a break-in when the servo says closed but the door is tilted open. No plate reading, and it writes nothing to disk.
 - **`gateway/server/`**: Express (Node 20+), the main server. It runs the automation rules (`src/logic.js`), the live dashboard (`public/`, Server-Sent Events), SQLite (events, parking sessions, settings), InfluxDB 2.x (sensor time series, `src/tsdb.js`, falls back to SQLite if not configured) and Gemini (`src/gemini.js`, Thai anomaly analysis with the snapshot).
 - **`gateway/vision/evaluate.py` + `plate.py`**: offline FPS and plate-OCR accuracy test, left over from the removed plate reader. It needs `pip install easyocr pillow`. For rubric 9 it could be changed to measure person/car detection accuracy instead.
 - **`docs/pi-setup.md`**: step-by-step Raspberry Pi setup (written by Jirayut).
@@ -63,7 +63,7 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 1 × 10 kΩ, 
 | `garage/sensor/actuators` | ESP32 → server | `{door, light}` |
 | `garage/sensor/status` | ESP32 → server | online/offline (LWT) |
 | `garage/gateway/vision` | vision.py → server | `{person, car, fps}` |
-| `garage/gateway/lux` | vision.py → server | BH1750 lux |
+| `garage/gateway/door_angle` | vision.py → server | MPU-6050 door angle + gyro rate |
 | `garage/gateway/status` | vision.py → server | online/offline (LWT) |
 | `garage/cmd/door` | server → ESP32 | open / close |
 | `garage/cmd/light` | server → ESP32 | on / off |
@@ -88,9 +88,9 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 1 × 10 kΩ, 
 
 | # | Requirement | Covered by |
 |---|---|---|
-| 1 | ≥ 5 sensor types | ultrasonic, DHT22, SW-520D, water level, BH1750, camera (6) |
-| 2 | ≥ 1 I2C | BH1750 on the Pi |
-| 3 / 4 | ≥ 2 sensors on the sensor node / ≥ 2 on the gateway | 4 on the ESP32 / BH1750 + camera on the Pi |
+| 1 | ≥ 5 sensor types | ultrasonic, DHT22, SW-520D, water level, MPU-6050, camera (6) |
+| 2 | ≥ 1 I2C | MPU-6050 on the Pi |
+| 3 / 4 | ≥ 2 sensors on the sensor node / ≥ 2 on the gateway | 4 on the ESP32 / MPU-6050 + camera on the Pi |
 | 5 | ≥ 1 actuator (motor, pump) | SG90 servo (motor), relay, LEDs |
 | 6–7 | camera, CV/object detection, AI service | YOLO person/car detection, Gemini |
 | 8 | image output changes system behaviour | car → parking session + snapshot, person → ceiling light and intrusion alert |
@@ -120,7 +120,7 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 1 × 10 kΩ, 
 - [ ] **GitHub:** `origin` = https://github.com/Chatchaphon-3/iot_one_billion_project.git. The first commit and Jirayut's changes are on GitHub and merged locally. Pushing the local commits (pin remap, context.md) needs `gh auth login` + `gh auth setup-git`, and the account `Peerav` needs collaborator access.
   - The repo has `http.sslBackend=schannel` set locally, because the network's SSL inspection breaks git's default certificate list.
 - [ ] Confirm the SG90 servo and relay are bought. The diagram still marks them "optional / not available yet", and the servo is the "motor" for rubric item 5.
-- [ ] Wire and test each part following `docs/wiring.md`. Tune `PARKED_CM`, `LUX_DARK`, `YELLOW_CM` and `RED_CM` on the real model.
+- [ ] Wire and test each part following `docs/wiring.md`. Tune `PARKED_CM`, `DOOR_OPEN_DEG`, `MPU_AXIS`, `YELLOW_CM` and `RED_CM` on the real model.
 - [ ] Update the sensor-node sketch to read the SW-520D and publish `garage/sensor/tilt` (`{"tilt":0|1}`). The gateway is already listening; without that publish the tilt tile stays `–`.
 - [ ] Install InfluxDB on the Pi, get a Gemini API key, and fill in `gateway/server/.env`.
 - [ ] Rubric 9 evaluation: collect labelled photos (person / car / empty), measure detection accuracy and FPS, and pick success/failure examples for the slides.

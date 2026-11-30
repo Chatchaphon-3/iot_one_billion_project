@@ -24,7 +24,7 @@ This guide builds the hardware one part at a time. You test each part before mov
 - [ ] WS2812B RGB LEDs × 3 (or a 3-LED strip piece)
 - [ ] *Optional:* SG90 micro servo
 - [ ] *Optional:* 5 V relay module + 5 V LED strip/lamp (the model's "ceiling light")
-- [ ] BH1750 light sensor module
+- [ ] MPU-6050 accelerometer/gyro module (GY-521)
 - [ ] USB webcam **or** Pi Camera + the Pi 5 22-pin camera cable
 
 **Passive parts**
@@ -294,23 +294,49 @@ Many relay modules are **active-LOW**: the relay switches on when IN is LOW. The
 
 ---
 
-### Step 9 · Raspberry Pi 5: BH1750 light sensor (I2C)
+### Step 9 · Raspberry Pi 5: MPU-6050 door sensor (I2C)
+
+The MPU-6050 (usually the blue **GY-521** board) is stuck on the **door leaf** and tells the
+Pi how far the door is tilted. If the servo says "closed" but the MPU-6050 says the door is
+tilted open, somebody pushed or pried it open: the server raises **ขโมยเข้า** and asks Gemini.
 
 Shut down and unplug the Pi first.
 
-| BH1750 pin | Pi 5 header |
+```
+ Pi 5 header (pin 1 is the corner nearest the SD card)     GY-521 / MPU-6050
+   pin 1  3V3   ●  ● pin 2  5V
+   pin 3  SDA   ●  ● pin 4  5V   <- don't touch             VCC ── pin 1  (3V3)
+   pin 5  SCL   ●  ● pin 6  GND                             GND ── pin 6  (GND)
+                                                            SCL ── pin 5  (GPIO3 / SCL)
+                                                            SDA ── pin 3  (GPIO2 / SDA)
+                                                            XDA, XCL, INT ── not connected
+                                                            AD0 ── not connected or GND → 0x68
+```
+
+| MPU-6050 (GY-521) pin | Pi 5 header |
 |---|---|
 | VCC | **pin 1** (3V3) |
 | GND | **pin 6** (GND) |
-| SDA | **pin 3** (GPIO2 / SDA) |
 | SCL | **pin 5** (GPIO3 / SCL) |
-| ADDR | unconnected **or** GND → address **0x23** |
+| SDA | **pin 3** (GPIO2 / SDA) |
+| AD0 | unconnected **or** GND → address **0x68** (AD0 to 3V3 → 0x69, then set `MPU_ADDR=0x69`) |
+| XDA, XCL, INT | unconnected |
 
-**Extra parts:** none. The module and the Pi already have pull-ups.
+**Extra parts:** 4 flexible jumper wires long enough to reach the door, with some slack at the hinge.
+The GY-521 already has its own regulator and I2C pull-ups.
 
-> **VCC ต้องเป็น 3.3 V (pin 1) เท่านั้น** — BH1750 รับได้สูงสุด ~3.6 V ต่อ 5 V (pin 2/4) ตรงๆ
-> ไม่ได้ ถ้าโมดูลมี регуลেটอร์บนบอร์ด (มักพิมพ์ 3–5 V) จะต่อ 5 V ก็ได้ แต่ใช้ 3.3 V ปลอดภัยกว่าเสมอ
-> ระวังเลื่อนผิดช่อง: pin 4 เป็น **5 V** ติดกับ pin 5 (SCL) — ต่อพลาดช่องเดียวคือจ่าย 5 V เข้า SCL
+> **ใช้ 3.3 V (pin 1)** — GY-521 มี regulator บนบอร์ด ต่อ 5 V ก็ทำงาน แต่ 3.3 V ปลอดภัยกว่าสำหรับขา I2C ของ Pi
+> ระวังเลื่อนผิดช่อง: pin 4 เป็น **5 V** ติดกับ pin 5 (SCL)
+> สาย I2C ไม่ควรยาวเกิน ~50 cm และต้องเผื่อให้งอตามบานพับได้ตอนประตูเปิด/ปิด (ใช้สายอ่อน มัดชิดบานพับ)
+
+**Mounting:** stick the board flat on the inside of the door with **double-sided tape or hot glue**
+so it cannot slide. With the door closed, one of the arrows printed on the board (**X** or **Y**)
+should point straight down; by default the code uses **Y** (`MPU_AXIS=y`). The angle is measured from
+vertical: closed ≈ 0°, a tilt-up door fully open ≈ 90°. The door counts as open above
+`DOOR_OPEN_DEG` (default 30°, in `gateway/server/.env`).
+
+> ใช้ accelerometer วัดมุมเทียบแรงโน้มถ่วง จึงเหมาะกับ **ประตูแบบยก/พับขึ้น (tilt-up)** แบบโมเดลนี้
+> ถ้าเป็นประตูบานสวิงที่หมุนรอบแกนตั้ง มุมเทียบแรงโน้มถ่วงจะไม่เปลี่ยน ต้องใช้ gyro integrate แทน
 
 Enable I2C, then reboot:
 
@@ -326,23 +352,38 @@ sudo apt install -y i2c-tools
 i2cdetect -y 1
 ```
 
-The grid should show **23**. If it shows **5c**, ADDR is pulled high, so tie it to GND.
+The grid should show **68** (or **69** if AD0 is tied high). Nothing at all → SDA/SCL swapped, a loose
+wire, or I2C is not enabled.
 
-Read a value without starting the whole service:
+Read the angle on each axis without starting the whole service:
 
 ```bash
-.venv/bin/python - <<'PY'
-from smbus2 import SMBus, i2c_msg
+cd ~/iot/gateway/vision
+.venv/bin/python -c '
+import math, time
+from smbus2 import SMBus
 bus = SMBus(1)
-bus.write_byte(0x23, 0x10)          # continuous high-resolution mode
-msg = i2c_msg.read(0x23, 2)
-bus.i2c_rdwr(msg)
-hi, lo = list(msg)
-print(((hi << 8) | lo) / 1.2, 'lx')
-PY
+bus.write_byte_data(0x68, 0x6B, 0)          # wake up
+s16 = lambda h, l: ((h << 8) | l) - 65536 if h & 0x80 else (h << 8) | l
+while True:
+    r = bus.read_i2c_block_data(0x68, 0x3B, 6)
+    a = [s16(r[i], r[i + 1]) / 16384 for i in (0, 2, 4)]
+    g = math.sqrt(sum(v * v for v in a))
+    print("  ".join(f"{n}={math.degrees(math.acos(min(1, abs(v) / g))):5.1f}" for n, v in zip("xyz", a)))
+    time.sleep(0.3)
+'
 ```
 
-Cover the sensor with your hand: the number should fall to a few lx; point it at a phone torch and it climbs into the thousands (BH1750 tops out around 54 000 lx). Once `vision.py` is running, `mosquitto_sub -t garage/gateway/lux -v` shows the same value every 2 s.
+With the door closed, the axis you want reads close to **0**; open the door and it climbs towards 90.
+If that is X instead of Y, add `Environment=MPU_AXIS=x` to `garage-vision.service` (or run
+`vision.py --mpu-axis x`). Press Ctrl+C to stop. Once `vision.py` is running,
+`mosquitto_sub -t garage/gateway/door_angle -v` shows `{"angle": 1.8, "gyro": 0.6}` every second,
+and right away when the door moves.
+
+**Break-in test:** close the door from the dashboard, wait 5 s, then lift the door by hand past 30°.
+Within a second the dashboard turns red with "ขโมยเข้า! ประตูถูกเปิดทั้งที่ระบบสั่งปิดไว้", a snapshot
+is saved and the Gemini analysis appears under the event. Opening it from the dashboard must **not**
+raise it (mismatches are ignored for `DOOR_GRACE_S` seconds after each door command).
 
 ---
 

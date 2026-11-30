@@ -13,7 +13,7 @@ iot/
 │   └── config.h            WiFi, MQTT host, pins, thresholds, optional parts
 ├── gateway/                runs on the Raspberry Pi 5
 │   ├── server/             Express server + dashboard (Node.js)
-│   ├── vision/             camera → YOLO (person/car), MJPEG stream, BH1750 (Python)
+│   ├── vision/             camera → YOLO (person/car), MJPEG stream, MPU-6050 door sensor (Python)
 │   ├── mosquitto/          broker config
 │   ├── systemd/            auto-start services
 │   └── data/               created at runtime: garage.db, snapshots/ (no shared image file)
@@ -26,10 +26,10 @@ iot/
 |---|---------|-----|
 | 1 | See the parked car on the dashboard (live video + photo + parking session) | `vision.py` streams annotated MJPEG to the browser and publishes `{person,car}` on MQTT; when the ultrasonic distance settles below `PARKED_CM` the server pulls the current frame from `vision.py` and saves it in `snapshots/` |
 | 2 | Garage conditions on the dashboard (temperature, humidity, tilt/vibration) | DHT22 + SW-520D → `garage/sensor/env` + `garage/sensor/tilt` → InfluxDB/SQLite → live tiles + history charts |
-| 3 | Anti-theft alert, garage open/close log | every door open/close is logged in กิจกรรมล่าสุด. If **ระบบกันขโมย** is on and the camera sees a person, the dashboard shows a red alert, a snapshot is saved and Gemini analyses the frame |
+| 3 | Anti-theft alert, garage open/close log | every door open/close is logged in กิจกรรมล่าสุด. If **ระบบกันขโมย** is on and the camera sees a person, the dashboard shows a red alert, a snapshot is saved and Gemini analyses the frame. The MPU-6050 on the door leaf also catches a forced door: servo says `closed` but the door is tilted past `DOOR_OPEN_DEG` → red alert + Gemini (always, armed or not) |
 | 4 | LEDs that help you park without hitting the wall | runs locally on the ESP32: green > 15 cm, yellow 6–15 cm, blinking red < 6 cm (`config.h`) |
 | 5 | Open/close the door from the dashboard | `POST /api/door` → `garage/cmd/door` → SG90 servo |
-| 6 | Ceiling light turns on when a person or car comes in | the camera sees a person/car (or the car moves on the ultrasonic) **and** the BH1750 reads below `LUX_DARK` → `garage/cmd/light on`. It turns off after `LIGHT_TIMEOUT_S` without motion |
+| 6 | Ceiling light turns on when a person or car comes in | the camera sees a person/car (or the car moves on the ultrasonic) → `garage/cmd/light on`. It turns off after `LIGHT_TIMEOUT_S` without motion |
 
 ## MQTT topics (rubric 10)
 
@@ -42,7 +42,7 @@ iot/
 | `garage/sensor/actuators` | ESP32 → server | `{"door","light"}` retained | actual actuator state |
 | `garage/sensor/status` | ESP32 → server | `online` / `offline` (LWT) | node health on the dashboard |
 | `garage/gateway/vision` | vision.py → server | `{"person":false,"car":true,"fps":6.5}` | image-processing results drive parking log, light, anti-theft alert |
-| `garage/gateway/lux` | vision.py → server | `{"lux":35.2}` every 2 s | darkness check for the auto light |
+| `garage/gateway/door_angle` | vision.py → server | `{"angle":1.8,"gyro":0.6}` every 1 s and on change | MPU-6050 on the door → forced-door (break-in) detection |
 | `garage/gateway/status` | vision.py → server | `online` / `offline` (LWT) | camera health |
 | `garage/cmd/door` | server → ESP32 | `open` / `close` | servo |
 | `garage/cmd/light` | server → ESP32 | `on` / `off` | relay |
@@ -57,14 +57,14 @@ npm start                     # http://localhost:3000
 npm run simulate              # in a second terminal: fake ESP32 + camera
 ```
 
-The simulator drives a car in and out every minute. Type `s` + Enter to trigger the SW-520D tilt/vibration state (0 → 1 → 0), or `p` to toggle "person seen" (turn ระบบกันขโมย on first to get the intrusion alert).
+The simulator drives a car in and out every minute. Type `s` + Enter to trigger the SW-520D tilt/vibration state (0 → 1 → 0), `f` to force the door open (MPU-6050 tilts while the servo stays closed), or `p` to toggle "person seen" (turn ระบบกันขโมย on first to get the intrusion alert).
 
 The simulator does not produce video, so the camera card shows "ไม่มีภาพจากกล้อง". To see a live picture without torch installed, run the vision service with detection off:
 
 ```bash
 cd gateway/vision
 python3 -m venv .venv && .venv/bin/pip install fastapi uvicorn opencv-python-headless paho-mqtt
-.venv/bin/python vision.py --camera 0 --model none --no-bh1750   # http://localhost:8000
+.venv/bin/python vision.py --camera 0 --model none --no-mpu   # http://localhost:8000
 ```
 
 ## Live video (vision → browser)
@@ -129,7 +129,9 @@ Get a Gemini API key at https://aistudio.google.com/apikey. Without one, alerts 
 | `YELLOW_CM`, `RED_CM` | `config.h` | parking LED zones |
 | `PARKED_CM` | `.env` | the car counts as parked when it stays closer than this for 3 s. Must be below the empty-garage distance |
 | `WATER_THRESHOLD`, `TEMP_HIGH_C` | `.env` | dashboard alerts and Gemini analysis. `tilt` has no threshold: any `1` from the SW-520D raises the alert |
-| `LUX_DARK`, `LIGHT_TIMEOUT_S` | `.env` | auto ceiling light |
+| `LIGHT_TIMEOUT_S` | `.env` | auto ceiling light |
+| `DOOR_OPEN_DEG`, `DOOR_GRACE_S` | `.env` | forced-door detection (MPU-6050) |
+| `MPU_AXIS`, `MPU_ADDR` | vision env / `--mpu-axis`, `--mpu-addr` | which board axis points down when the door is closed; I2C address |
 | `--imgsz`, `--conf` | `vision.py` | speed vs accuracy on the Pi |
 | `--stream-width`, `--jpeg-quality`, `--max-fps` | `vision.py` | video bandwidth (default 960 px, q72, 15 fps) |
 | `--model` | `vision.py` | `yolo11n.pt` by default; `.onnx` exports are supported |

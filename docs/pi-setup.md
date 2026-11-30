@@ -1,7 +1,7 @@
 # Raspberry Pi 5 setup · ตั้งค่า gateway
 
 คู่มือทีละขั้นสำหรับเครื่อง Pi 5 ที่ทำหน้าที่เป็น **gateway**: Mosquitto (MQTT broker),
-Express server + dashboard (Node.js), และ `vision.py` (YOLO person/car + BH1750)
+Express server + dashboard (Node.js), และ `vision.py` (YOLO person/car + MPU-6050 ที่ประตู)
 
 > อ่านคู่กับ [wiring.md](wiring.md) สำหรับการต่อสาย และ [architecture.md](architecture.md) สำหรับภาพรวมระบบ
 > ใช้เวลาประมาณ 40–60 นาที (ไม่รวมเวลาโหลด torch)
@@ -15,7 +15,7 @@ Express server + dashboard (Node.js), และ `vision.py` (YOLO person/car + B
 | Raspberry Pi 5 (2 GB ขึ้นไป) + PSU อย่างเป็นทางการ | 5V/5A; adapter อ่อนทำให้ throttle |
 | microSD 32 GB (หรือ SSD/NVMe) | class 10 ขึ้นไป |
 | การ์ด/สายกล้อง | USB webcam **หรือ** Pi Camera + สาย 22-pin (ฝั่ง Pi 5) |
-| BH1750 module | VCC / GND / SDA / SCL |
+| MPU-6050 (GY-521) module | VCC / GND / SDA / SCL ติดที่บานประตู |
 | เน็ต (LAN หรือ WiFi) | ต้องมีตอนติดตั้งและตอนโหลดโมเดลครั้งแรก |
 | ใจเย็น | `pip install` บน Pi ใช้เวลาเป็นสิบนาที |
 
@@ -41,25 +41,26 @@ hostname -I                                    # จด IP ไว้ใส่ ES
 
 ---
 
-## 2. เปิด I2C (สำหรับ BH1750)
+## 2. เปิด I2C (สำหรับ MPU-6050)
 
 ```bash
 sudo apt install -y i2c-tools
 sudo raspi-config nonint do_i2c 0        # 0 = เปิด
-# ต่อสาย BH1750 ก่อน แล้วค่อยตรวจ:
+# ต่อสาย MPU-6050 ก่อน แล้วค่อยตรวจ:
 i2cdetect -y 1
 ```
 
-ต้องเห็น `23` ในตาราง ต่อสายตาม [wiring.md](wiring.md#step-9--raspberry-pi-5-bh1750-light-sensor-i2c):
+ต้องเห็น `68` ในตาราง ต่อสายตาม [wiring.md](wiring.md#step-9--raspberry-pi-5-mpu-6050-door-sensor-i2c) (มีวิธีติดบนประตูและสคริปต์เช็คมุมด้วย):
 
-| BH1750 | Pi 5 header |
+| MPU-6050 (GY-521) | Pi 5 header |
 |---|---|
 | VCC | pin 1 (3V3) |
 | GND | pin 6 (GND) |
 | SDA | pin 3 (GPIO2) |
 | SCL | pin 5 (GPIO3) |
+| AD0, XDA, XCL, INT | ไม่ต่อ (AD0 ลอย/GND = 0x68) |
 
-ไม่เห็น `0x23` → สาย SDA/SCL สลับกัน, I2C ยังไม่เปิด (ยังไม่ reboot), หรือ module เสีย
+ไม่เห็น `0x68` → สาย SDA/SCL สลับกัน, I2C ยังไม่เปิด (ยังไม่ reboot), หรือ module เสีย
 
 ---
 
@@ -189,12 +190,12 @@ mosquitto_sub -h localhost -t 'garage/gateway/#' -v
 cd ~/iot/gateway/vision
 .venv/bin/python vision.py --camera 0            # USB webcam
 # .venv/bin/python vision.py --camera picam      # Pi Camera
-# .venv/bin/python vision.py --camera test.mp4 --no-bh1750   # ทดสอบด้วยไฟล์
+# .venv/bin/python vision.py --camera test.mp4 --no-mpu   # ทดสอบด้วยไฟล์
 ```
 
 ควรเห็น `[vision] streaming on http://0.0.0.0:8000/stream` และใน terminal 1 มี
 `garage/gateway/vision {"person":false,"car":true,"fps":6.5}` ทุก ~1 วิ
-พร้อม `garage/gateway/lux {"lux":35.2}` ทุก 2 วิ
+พร้อม `garage/gateway/door_angle {"angle": 1.8, "gyro": 0.6}` ทุก 1 วิ (และทันทีที่ประตูขยับ)
 
 ตรวจว่า **สตรีมภาพ** ทำงาน (ไม่ต้องเปิด dashboard):
 
@@ -268,7 +269,9 @@ journalctl -u garage-vision -f          # ดู log สด
 - [ ] dashboard ขึ้นภาพกล้องสด + fps (เล่น `/stream` จาก :8000)
 - [ ] เอารถเข้าใกล้ผนัง < `PARKED_CM` ค้าง 3 วิ → มี event "จอดรถ" + รูปใน `data/snapshots/`
 - [ ] เปิด ระบบกันขโมย แล้วเดินผ่านกล้อง → แบนเนอร์แดง "ขโมยเข้า"
-- [ ] ปิดไฟในโรงรถ (lux < `LUX_DARK`) แล้วมีคน/รถ → ไฟสว่างขึ้น (ถ้าต่อรีเลย์)
+- [ ] มีคน/รถเข้า (โหมด auto) → ไฟสว่างขึ้น (ถ้าต่อรีเลย์)
+- [ ] ปิดประตูจาก dashboard แล้วยกประตูขึ้นเองด้วยมือ > 30° → แบนเนอร์แดง "ประตูถูกเปิดทั้งที่ระบบสั่งปิดไว้" + ผลวิเคราะห์ Gemini
+- [ ] เปิด/ปิดประตูจาก dashboard ตามปกติ → **ไม่** ขึ้นแจ้งเตือน
 - [ ] `sudo reboot` แล้วทุก service กลับมาเอง
 
 ---
@@ -279,7 +282,9 @@ journalctl -u garage-vision -f          # ดู log สด
 |---|---|
 | `cannot open camera 0` | USB ไม่พอไฟ / `/dev/video*` ไม่มี / ใส่ `--camera picam` เมื่อใช้ Pi Camera |
 | `ModuleNotFoundError: picamera2` | สร้าง venv โดยไม่มี `--system-site-packages` → ลบ `.venv` แล้วสร้างใหม่ |
-| `[bh1750] not found on I2C bus 1` | I2C ยังไม่เปิด, สายสลับ, หรือลืม reboot หลัง `raspi-config` |
+| `[mpu6050] not found at 0x68 on I2C bus 1` | I2C ยังไม่เปิด, สายสลับ, ลืม reboot หลัง `raspi-config`, หรือ AD0 ต่อ 3V3 (ใช้ `MPU_ADDR=0x69`) |
+| มุมประตูไม่เปลี่ยนตอนเปิด/ปิด | แกนผิด: ดูสคริปต์ใน wiring.md Step 9 แล้วตั้ง `MPU_AXIS` ให้ตรงกับแกนที่ชี้ลงตอนประตูปิด |
+| ขึ้น "ประตูถูกเปิด" ทั้งที่สั่งจาก dashboard | ประตูขยับช้ากว่า `DOOR_GRACE_S` (เพิ่มค่า) หรือ `DOOR_OPEN_DEG` ต่ำเกินไป |
 | `garage/gateway/*` ไม่มีอะไรเลย | broker ไม่รัน หรือ `--mqtt-host` ผิด; `systemctl status mosquitto` |
 | dashboard ไม่ขึ้นรูป แต่ MQTT ปกติ | browser ต่อ `http://<dashboard-host>:8000/stream` ไม่ได้ — เช็ค `VISION_PORT`, firewall, และเปิด `http://<pi-ip>:8000/` ดูตรงๆ |
 | ภาพขึ้นแต่ค้าง (frozen) | server เหลือ still เก่าไว้เป็น fallback; ถ้า `/health` ขึ้น `"camera":false` ให้ดู log ของ vision (กล้องหลุด/สาย CSI) |

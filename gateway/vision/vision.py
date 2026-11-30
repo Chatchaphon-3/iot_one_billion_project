@@ -10,7 +10,7 @@ Camera -> YOLO (person / car) -> annotated JPEG, served over HTTP by FastAPI:
 Detection state still goes to MQTT, which stays the control channel:
 
     garage/gateway/vision  {"person":false,"car":true,"fps":6.5}
-    garage/gateway/lux     {"lux":35.2}
+    garage/gateway/door_angle  {"angle":3.2,"gyro":1.4}   MPU-6050 on the door leaf
     garage/gateway/status  online / offline (LWT)
 
 Nothing is written to disk any more: the Express server pulls /snapshot.jpg when it
@@ -20,12 +20,14 @@ Run:  python vision.py --camera 0            (USB webcam)
       python vision.py --camera picam        (Pi Camera via picamera2)
       python vision.py --camera video.mp4    (recorded clip, for testing)
       python vision.py --camera 0 --model none   (no YOLO: stream only, no torch needed)
+      python vision.py --camera 0 --no-mpu       (laptop: no I2C door sensor)
 
 Model: `--model` takes any Ultralytics weights or export (yolo11n.pt, yolov8n.pt,
 yolo11n.onnx, ...). `--model none` skips detection entirely.
 """
 import argparse
 import json
+import math
 import os
 import sys
 import threading
@@ -59,7 +61,11 @@ def parse_args():
     p.add_argument("--jpeg-quality", type=int, default=int(os.getenv("JPEG_QUALITY", "72")))
     p.add_argument("--max-fps", type=float, default=float(os.getenv("VISION_MAX_FPS", "15")),
                    help="cap the frame rate (bandwidth/CPU); detection is usually slower already")
-    p.add_argument("--no-bh1750", action="store_true", help="skip the I2C light sensor")
+    p.add_argument("--no-mpu", action="store_true", help="skip the I2C MPU-6050 on the door")
+    p.add_argument("--mpu-addr", type=lambda v: int(v, 0), default=int(os.getenv("MPU_ADDR", "0x68"), 0),
+                   help="0x68 (AD0 to GND, default) or 0x69 (AD0 to 3V3)")
+    p.add_argument("--mpu-axis", choices="xyz", default=os.getenv("MPU_AXIS", "y"),
+                   help="the board axis that points straight down when the door is closed")
     return p.parse_args()
 
 
@@ -137,33 +143,57 @@ def annotate(frame, persons, cars, fps, width, quality):
     return buf.tobytes() if ok else None
 
 
-# ---------- BH1750 (I2C, address 0x23, SDA=GPIO2 pin 3, SCL=GPIO3 pin 5) ----------
+# ---------- MPU-6050 on the door (I2C, 0x68, SDA=GPIO2 pin 3, SCL=GPIO3 pin 5) ----------
+#
+# The board is stuck on the door leaf. Only the accelerometer is needed for the angle:
+# with the door closed, `axis` lines up with gravity (0 deg); as a tilt-up door swings
+# open it turns towards horizontal (~90 deg). The gyro rate is sent too, as "the door
+# is moving right now". The server decides open/closed and compares it with the servo.
 
-def bh1750_loop(client, stop):
+MPU_PWR_MGMT_1, MPU_CONFIG, MPU_ACCEL_XOUT_H = 0x6B, 0x1A, 0x3B
+ACCEL_LSB_PER_G, GYRO_LSB_PER_DPS = 16384.0, 131.0  # power-on ranges: +-2 g, +-250 deg/s
+
+
+def _s16(hi, lo):
+    v = (hi << 8) | lo
+    return v - 65536 if v & 0x8000 else v
+
+
+def mpu6050_loop(client, stop, addr, axis):
     try:
-        from smbus2 import SMBus, i2c_msg
+        from smbus2 import SMBus
     except ImportError:
-        print("[bh1750] smbus2 not installed, light sensor disabled")
+        print("[mpu6050] smbus2 not installed, door sensor disabled")
         return
-    addr = 0x23
     try:
         bus = SMBus(1)
-        bus.write_byte(addr, 0x01)  # power on
-        bus.write_byte(addr, 0x10)  # continuous high-resolution mode (1 lx, 120 ms)
+        bus.write_byte_data(addr, MPU_PWR_MGMT_1, 0x00)  # wake up (it boots asleep)
+        bus.write_byte_data(addr, MPU_CONFIG, 0x03)      # 44 Hz low-pass: ignore small knocks
     except OSError as e:
-        print(f"[bh1750] not found on I2C bus 1: {e}")
+        print(f"[mpu6050] not found at {addr:#04x} on I2C bus 1: {e}")
         return
-    print("[bh1750] ready")
+    print(f"[mpu6050] ready at {addr:#04x}, door axis={axis}")
+    idx = "xyz".index(axis)
+    angle, gyro_peak, last_sent, last_pub = None, 0.0, None, 0.0
     while not stop.is_set():
         try:
-            msg = i2c_msg.read(addr, 2)
-            bus.i2c_rdwr(msg)
-            hi, lo = list(msg)
-            lux = round(((hi << 8) | lo) / 1.2, 1)
-            client.publish("garage/gateway/lux", json.dumps({"lux": lux}))
+            r = bus.read_i2c_block_data(addr, MPU_ACCEL_XOUT_H, 14)
+            acc = [_s16(r[i], r[i + 1]) / ACCEL_LSB_PER_G for i in (0, 2, 4)]
+            gyr = [_s16(r[i], r[i + 1]) / GYRO_LSB_PER_DPS for i in (8, 10, 12)]
+            g = math.sqrt(sum(a * a for a in acc)) or 1.0
+            # abs(): mounting the board upside down gives the same angle
+            raw = math.degrees(math.acos(min(1.0, abs(acc[idx]) / g)))
+            angle = raw if angle is None else 0.7 * angle + 0.3 * raw  # smooth out vibration
+            gyro_peak = max(gyro_peak, math.sqrt(sum(w * w for w in gyr)))
+            now = time.time()
+            if last_sent is None or abs(angle - last_sent) >= 1 or now - last_pub >= 1:
+                client.publish("garage/gateway/door_angle",
+                               json.dumps({"angle": round(angle, 1), "gyro": round(gyro_peak, 1)}))
+                last_sent, last_pub, gyro_peak = angle, now, 0.0
         except OSError as e:
-            print(f"[bh1750] read error: {e}")
-        stop.wait(2)
+            print(f"[mpu6050] read error: {e}")
+            stop.wait(1)
+        stop.wait(0.1)
 
 
 # ---------- service ----------
@@ -189,8 +219,9 @@ class VisionService:
     # -- lifecycle
 
     def start(self):
-        if not self.args.no_bh1750:
-            threading.Thread(target=bh1750_loop, args=(self.client, self.stop), daemon=True).start()
+        if not self.args.no_mpu:
+            threading.Thread(target=mpu6050_loop, daemon=True,
+                             args=(self.client, self.stop, self.args.mpu_addr, self.args.mpu_axis)).start()
         threading.Thread(target=self._loop, daemon=True).start()
 
     def shutdown(self):
