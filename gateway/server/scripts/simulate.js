@@ -1,7 +1,7 @@
 // Fake sensor node + vision service for testing the server/dashboard without hardware.
 //   node scripts/simulate.js [mqtt://host:1883]
 // Scenario loops every ~60 s: car drives in -> parks -> leaves. Door follows dashboard commands.
-// Type in the terminal:  s = smoke spike,  p = person seen (intrusion if anti-theft is on)
+// Type in the terminal:  s = tilt/vibration detected (SW-520D),  p = person seen (intrusion if anti-theft is on)
 import readline from 'node:readline';
 import mqtt from 'mqtt';
 
@@ -20,7 +20,7 @@ const pub = (c, topic, obj, retain = false) =>
 
 let temp = 29;
 let hum = 62;
-let smoke = 400;
+let tilt = 0;
 let door = 'closed';
 let light = 'off';
 let person = false;
@@ -51,13 +51,13 @@ sensor.on('message', (topic, buf) => {
 setInterval(() => {
   temp += (Math.random() - 0.5) * 0.4;
   hum += (Math.random() - 0.5) * 1;
-  smoke = Math.max(300, smoke * 0.85 + (380 + Math.random() * 60) * 0.15);
   pub(sensor, 'garage/sensor/env', {
     temp: +temp.toFixed(1),
     hum: +hum.toFixed(1),
-    smoke: Math.round(smoke),
     water: Math.round(80 + Math.random() * 20),
   });
+  // SW-520D tilt/vibration switch, 0 = normal, 1 = tilted/shaken
+  pub(sensor, 'garage/sensor/tilt', { tilt });
 }, 5000);
 
 // distance / vision scenario, 500 ms ticks
@@ -81,7 +81,15 @@ setInterval(() => {
 
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const k = line.trim();
-  if (k === 's') { smoke = 2600; console.log('[sim] smoke spike'); }
+  if (k === 's') {
+    tilt = 1;
+    pub(sensor, 'garage/sensor/tilt', { tilt });
+    console.log('[sim] tilt/vibration detected (SW-520D)');
+    setTimeout(() => {
+      tilt = 0;
+      pub(sensor, 'garage/sensor/tilt', { tilt });
+    }, 3000);
+  }
   if (k === 'p') { person = !person; console.log('[sim] person', person); }
 });
-console.log('[sim] keys: s=smoke spike, p=toggle person');
+console.log('[sim] keys: s=tilt/vibration, p=toggle person');

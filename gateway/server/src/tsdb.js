@@ -7,7 +7,7 @@ import { store } from './db.js';
 const { url, token, org, bucket } = config.influx;
 const enabled = Boolean(url && token);
 const MEASUREMENT = 'garage_env';
-const FIELDS = ['temp', 'hum', 'smoke', 'water', 'lux'];
+const FIELDS = ['temp', 'hum', 'tilt', 'water', 'lux'];
 
 if (enabled) console.log(`[tsdb] InfluxDB ${url} bucket=${bucket}`);
 else console.log('[tsdb] InfluxDB not configured, history comes from SQLite');
@@ -33,7 +33,7 @@ export async function writeReading(r) {
   }
 }
 
-/** Readings since `sinceTs`, averaged into ~`points` buckets: [{ts, temp, hum, smoke, water, lux}] */
+/** Readings since `sinceTs`, averaged into ~`points` buckets: [{ts, temp, hum, tilt, water, lux}] */
 export async function readingsSince(sinceTs, points = 120) {
   if (!enabled) return store.readingsSince(sinceTs, points);
 
@@ -71,7 +71,12 @@ function parseCsv(text) {
     const row = {};
     cols.forEach((c, i) => {
       if (c === '_time') row.ts = Date.parse(cells[i]);
-      else if (FIELDS.includes(c)) row[c] = cells[i] === '' ? null : Math.round(Number(cells[i]) * 10) / 10;
+      else if (FIELDS.includes(c)) {
+        const n = cells[i] === '' ? null : Number(cells[i]);
+        // tilt is a 0/1 switch: a bucket counts as "tilted" when the mean is ≥ 0.5,
+        // so the chart and /api/readings stay 0/1 like the SQLite path.
+        row[c] = n == null ? null : c === 'tilt' ? (n >= 0.5 ? 1 : 0) : Math.round(n * 10) / 10;
+      }
     });
     rows.push(row);
   }

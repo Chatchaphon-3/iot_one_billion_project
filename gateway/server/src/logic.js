@@ -16,7 +16,8 @@ export const bus = new EventEmitter();
 
 export const state = {
   online: { sensor: false, vision: false },
-  env: { temp: null, hum: null, smoke: null, water: null, ts: null },
+  env: { temp: null, hum: null, water: null, ts: null },
+  tilt: { value: null, ts: null }, // SW-520D: 0 = normal, 1 = tilt/vibration detected
   lux: null,
   distance: { cm: null, zone: null, ts: null },
   door: 'unknown', // servo position reported by the sensor node
@@ -25,7 +26,7 @@ export const state = {
   alarm: { armed: store.getSetting('armed', false), alert: false }, // alert = red banner until acknowledged
   vision: { person: false, car: false, plate: null, conf: null, ts: null },
   parking: { occupied: false, plate: null, since: null, snapshot: null, sessionId: null },
-  alerts: { smoke: false, temp: false, water: false },
+  alerts: { tilt: false, temp: false, water: false },
 };
 
 let publish = () => {};
@@ -67,7 +68,7 @@ function addAnomaly(type, message, detail) {
   analyzeAnomaly({
     type,
     detail,
-    sensors: { env: state.env, lux: state.lux, door: state.door, vision: state.vision },
+    sensors: { env: state.env, tilt: state.tilt, lux: state.lux, door: state.door, vision: state.vision },
     imagePath: ev.snapshot ? path.join(config.dataDir, 'snapshots', ev.snapshot) : null,
   }).then((text) => {
     if (text) bus.emit('event', store.setAiMessage(ev.id, text));
@@ -126,18 +127,43 @@ function checkThreshold(key, isBad, onMsg, offMsg, raiseAlert) {
   }
 }
 
+// SW-520D tilt/vibration switch on the sensor node: 0 = normal, 1 = tilted/shaken.
+// The firmware is not modified, so the value may arrive either on its own topic
+// (garage/sensor/tilt) or as a `tilt` field inside the env payload; both are accepted.
+function updateTilt(value) {
+  if (value == null) return;
+  const tilt = value ? 1 : 0;
+  state.tilt = { value: tilt, ts: Date.now() };
+  checkThreshold(
+    'tilt',
+    tilt === 1,
+    'ตรวจพบการสั่น/การเอียง (SW-520D)',
+    'สถานะการสั่น/การเอียงกลับมาปกติ',
+    true
+  );
+}
+
+export function onTilt({ tilt }) {
+  updateTilt(tilt);
+  emitState();
+}
+
 export function onEnv(env) {
-  state.env = { ...env, ts: Date.now() };
-  writeReading({
-    ts: state.env.ts,
+  updateTilt(env.tilt); // harmless when the field is absent
+  state.env = {
     temp: env.temp ?? null,
     hum: env.hum ?? null,
-    smoke: env.smoke ?? null,
     water: env.water ?? null,
+    ts: Date.now(),
+  };
+  writeReading({
+    ts: state.env.ts,
+    temp: state.env.temp,
+    hum: state.env.hum,
+    water: state.env.water,
+    tilt: state.tilt.value,
     lux: state.lux,
   });
-  if (env.smoke != null)
-    checkThreshold('smoke', env.smoke > T.smoke, `ตรวจพบควัน/แก๊ส (MQ-2 = ${env.smoke})`, 'ระดับควันกลับมาปกติ', true);
   if (env.temp != null)
     checkThreshold('temp', env.temp > T.tempHigh, `อุณหภูมิสูงผิดปกติ ${env.temp}°C`, 'อุณหภูมิกลับมาปกติ', false);
   if (env.water != null)

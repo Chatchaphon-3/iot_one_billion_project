@@ -62,7 +62,7 @@ function render(s) {
   const doorOpen = s.door === 'open';
   setPill('pill-door', doorOpen ? 'warning' : s.door === 'closed' ? 'good' : '', `สถานะโรงรถ: ${doorOpen ? 'เปิด' : s.door === 'closed' ? 'ปิด' : '–'}`);
   setPill('pill-temp', s.alerts.temp ? 'critical' : s.env.temp != null ? 'good' : '', `อุณหภูมิ: ${s.alerts.temp ? 'สูง' : s.env.temp != null ? 'ปกติ' : '–'}`);
-  setPill('pill-smoke', s.alerts.smoke ? 'critical' : s.env.smoke != null ? 'good' : '', `ควัน: ${s.alerts.smoke ? 'ตรวจพบ!' : s.env.smoke != null ? 'ไม่มี' : '–'}`);
+  setPill('pill-tilt', s.alerts.tilt ? 'critical' : s.tilt.value != null ? 'good' : '', `การสั่น: ${s.alerts.tilt ? 'ตรวจพบ!' : s.tilt.value != null ? 'ปกติ' : '–'}`);
   setPill('pill-sensor', s.online.sensor ? 'good' : 'critical', `Sensor node: ${s.online.sensor ? 'ออนไลน์' : 'ออฟไลน์'}`);
   setPill('pill-vision', s.online.vision ? 'good' : 'critical', `กล้อง: ${s.online.vision ? `ออนไลน์${s.vision.fps ? ` · ${s.vision.fps} fps` : ''}` : 'ออฟไลน์'}`);
 
@@ -90,12 +90,12 @@ function render(s) {
   // tiles
   $('v-temp').textContent = val(s.env.temp, '°C');
   $('v-hum').textContent = val(s.env.hum, '%');
-  $('v-smoke').textContent = val(s.env.smoke, '', 0);
+  $('v-tilt').textContent = s.tilt.value == null ? '–' : s.tilt.value ? 'ตรวจพบ' : 'ปกติ';
   $('v-water').textContent = val(s.env.water, '', 0);
   $('v-lux').textContent = val(s.lux, ' lx', 0);
   $('v-dist').textContent = val(s.distance.cm, ' cm');
   $('v-temp').parentElement.classList.toggle('alert', s.alerts.temp);
-  $('v-smoke').parentElement.classList.toggle('alert', s.alerts.smoke);
+  $('v-tilt').parentElement.classList.toggle('alert', s.alerts.tilt);
   $('v-water').parentElement.classList.toggle('alert', s.alerts.water);
   $('leds').className = `leds ${s.distance.zone || ''}`;
 
@@ -255,7 +255,7 @@ for (const b of $('light-mode').children) b.onclick = () => command(b, '/api/lig
 const SERIES = [
   { key: 'temp', label: 'อุณหภูมิ', unit: '°C', color: '--series-temp', digits: 1 },
   { key: 'hum', label: 'ความชื้น', unit: '%', color: '--series-hum', digits: 1 },
-  { key: 'smoke', label: 'ควัน', unit: '', color: '--series-smoke', digits: 0 },
+  { key: 'tilt', label: 'การสั่น/การเอียง', unit: '', color: '--series-tilt', digits: 0 },
 ];
 const SVG = 'http://www.w3.org/2000/svg';
 const M = { l: 40, r: 44, t: 10, b: 22 };
@@ -302,7 +302,8 @@ function drawCharts() {
     const vals = pts.map((r) => r[s.key]);
     let lo = Math.min(...vals);
     let hi = Math.max(...vals);
-    if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+    if (s.key === 'tilt') { lo = 0; hi = 1; } // digital switch: keep a fixed 0/1 axis
+    else if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
     const ticks = niceTicks(lo, hi);
     lo = Math.min(lo, ticks[0]);
     hi = Math.max(hi, ticks[ticks.length - 1]);
@@ -399,14 +400,15 @@ function renderTable() {
   const table = $('readings-table');
   table.replaceChildren();
   const head = table.insertRow();
-  for (const h of ['เวลา', 'อุณหภูมิ (°C)', 'ความชื้น (%)', 'ควัน', 'ระดับน้ำ', 'แสง (lx)']) {
+  for (const h of ['เวลา', 'อุณหภูมิ (°C)', 'ความชื้น (%)', 'การสั่น (SW-520D)', 'ระดับน้ำ', 'แสง (lx)']) {
     const th = document.createElement('th');
     th.textContent = h;
     head.append(th);
   }
   for (const r of [...readings].reverse()) {
     const row = table.insertRow();
-    for (const v of [fmtDateTime(r.ts), r.temp, r.hum, r.smoke, r.water, r.lux]) row.insertCell().textContent = v ?? '–';
+    const tilt = r.tilt == null ? '–' : r.tilt ? 'ตรวจพบ' : 'ปกติ';
+    for (const v of [fmtDateTime(r.ts), r.temp, r.hum, tilt, r.water, r.lux]) row.insertCell().textContent = v ?? '–';
   }
 }
 

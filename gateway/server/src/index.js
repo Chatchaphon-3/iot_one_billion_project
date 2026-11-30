@@ -33,6 +33,7 @@ logic.setPublisher((topic, payload) => client.publish(topic, payload));
 
 const handlers = {
   [TOPICS.env]: logic.onEnv,
+  [TOPICS.tilt]: logic.onTilt,
   [TOPICS.distance]: logic.onDistance,
   [TOPICS.door]: logic.onDoor,
   [TOPICS.actuators]: logic.onActuators,

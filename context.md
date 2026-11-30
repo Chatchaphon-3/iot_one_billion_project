@@ -12,7 +12,7 @@ For setup and usage see [README.md](README.md). For hardware see [docs/architect
 ## Features
 
 1. See the parked car on the dashboard: live camera and a photo of the parking moment (plate reading was removed)
-2. Air quality in the garage on the dashboard: temperature, humidity, smoke
+2. Garage conditions on the dashboard: temperature, humidity, tilt/vibration
 3. Anti-theft alert, plus a log of every time the garage door opens or closes
 4. Parking LEDs that help you avoid hitting the wall (green / yellow / red)
 5. Open/close the door from the dashboard
@@ -24,7 +24,7 @@ For setup and usage see [README.md](README.md). For hardware see [docs/architect
 
 | Part | Type | Pin |
 |---|---|---|
-| MQ-2 (analog) | sensor | GPIO4 (ADC1, 10k/20k divider) |
+| SW-520D tilt/vibration switch | sensor | GPIO4 (digital DO, no divider) |
 | Water level | sensor | GPIO5 (ADC1) |
 | HC-SR04 ultrasonic | sensor | TRIG GPIO6, ECHO GPIO7 (1k/2k divider, or one series resistor) |
 | DHT22 | sensor | GPIO15 (10k pull-up, optional on 3-pin modules) |
@@ -41,7 +41,7 @@ Don't use these on the S3: GPIO26–37 (flash + octal PSRAM), 0/3/45/46 (boot st
 | BH1750 light sensor | sensor (I2C, 0x23) | SDA pin 3, SCL pin 5, 3V3 pin 1, GND pin 6 |
 | USB webcam or Pi Camera | sensor | USB / CSI |
 
-Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 1 × 20 kΩ, plus one 470–1000 µF capacitor at the LEDs. The user currently has only **one resistor**: it goes in series on ECHO; the 330 Ω and the DHT pull-up are skipped, and the MQ-2 runs unprotected (brief smoke tests only).
+Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 1 × 10 kΩ, plus one 470–1000 µF capacitor at the LEDs. The user currently has only **one resistor**: it goes in series on ECHO; the 330 Ω and the DHT pull-up are skipped. The SW-520D replaces the MQ-2 and needs **no divider and no warm-up** (it is a dry-contact switch / 3.3 V module), so the 10k/20k pair is no longer used.
 
 ## Software on the Pi
 
@@ -56,7 +56,8 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 
 
 | Topic | From → to | Purpose |
 |---|---|---|
-| `garage/sensor/env` | ESP32 → server | temp, hum, smoke, water every 5 s |
+| `garage/sensor/env` | ESP32 → server | temp, hum, water every 5 s |
+| `garage/sensor/tilt` | ESP32 → server | `{tilt}`: 0 = normal, 1 = tilt/vibration detected (SW-520D) |
 | `garage/sensor/distance` | ESP32 → server | `{cm, zone}`: parked/empty detection |
 | `garage/sensor/door` | ESP32 → server | door state = **servo position** (there is no door sensor) |
 | `garage/sensor/actuators` | ESP32 → server | `{door, light}` |
@@ -72,7 +73,9 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 
 - **Removed the reed switch and the buzzer** at the user's request. As a result:
   - The door state is the servo's commanded position, so a forced door can't be detected.
   - Anti-theft is **camera-based**: when the system is armed and YOLO sees a person, the dashboard shows a red "ขโมยเข้า" banner (acknowledged with "รับทราบ"), a snapshot is saved and Gemini analyses it.
-  - There is no physical alarm and no offline smoke alarm.
+  - There is no physical alarm, and no alert while the gateway is offline.
+- **The smoke sensor is gone.** The MQ-2 was replaced by an **SW-520D tilt/vibration switch** at the user's request (Nov 30). The gateway reads it on `garage/sensor/tilt` as `{tilt: 0|1}` and shows a tile, a `garage_env` history series and a critical alert (red banner + snapshot + Gemini) while it reads 1. The MQ-2 threshold, `SMOKE_THRESHOLD` and the `smoke` column are removed.
+- **The sensor-node sketch was intentionally not edited** in that change: it still reads GPIO4 and publishes the old `garage/sensor/env` payload with a `smoke` field. The gateway ignores that field and waits for `garage/sensor/tilt`, so the firmware has to publish it for the SW-520D tile to show data (tracked in Open items).
 - **Removed the exhaust fan** (crossed out in the original plan).
 - **Added InfluxDB** because rubric item 12 asks for a *time-series* DB. SQLite is kept for events and sessions.
 - **The parking LEDs run locally on the ESP32** so they react instantly even when offline. The server decides parked/empty from the distance (under `PARKED_CM` for 3 s).
@@ -85,14 +88,14 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 
 
 | # | Requirement | Covered by |
 |---|---|---|
-| 1 | ≥ 5 sensor types | ultrasonic, DHT22, MQ-2, water level, BH1750, camera (6) |
+| 1 | ≥ 5 sensor types | ultrasonic, DHT22, SW-520D, water level, BH1750, camera (6) |
 | 2 | ≥ 1 I2C | BH1750 on the Pi |
 | 3 / 4 | ≥ 2 sensors on the sensor node / ≥ 2 on the gateway | 4 on the ESP32 / BH1750 + camera on the Pi |
 | 5 | ≥ 1 actuator (motor, pump) | SG90 servo (motor), relay, LEDs |
 | 6–7 | camera, CV/object detection, AI service | YOLO person/car detection, Gemini |
 | 8 | image output changes system behaviour | car → parking session + snapshot, person → ceiling light and intrusion alert |
 | 9 | quantitative + qualitative evaluation | FPS is live on the dashboard; accuracy needs a labelled photo set (`evaluate.py` currently scores plates, so adapt it to person/car) |
-| 10 | MQTT, ≥ 3 topics with explained purposes | 10 topics, table above |
+| 10 | MQTT, ≥ 3 topics with explained purposes | 11 topics, table above |
 | 11 | on-prem server | Express on the Pi |
 | 12 | time-series DB | InfluxDB |
 | 13 | dashboard with real-time + history | SSE live tiles + history charts (1 h / 6 h / 24 h) |
@@ -100,7 +103,7 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 
 
 ## Status
 
-**Tested on a laptop with the simulator** (`npm run simulate` plus `MQTT_EMBEDDED=true`): parking detection, the auto light, door commands, smoke alerts, the camera intrusion alert and acknowledging it, the history charts, and the InfluxDB write/query path (against a mocked database).
+**Tested on a laptop with the simulator** (`npm run simulate` plus `MQTT_EMBEDDED=true`): parking detection, the auto light, door commands, tilt alerts, the camera intrusion alert and acknowledging it, the history charts, and the InfluxDB write/query path (against a mocked database).
 
 - 2026-11-29: tested against a **real InfluxDB 2.7 in Docker** (setup in [docs/backend.md](docs/backend.md)): points are written to `garage_env` and `/api/readings` is served from InfluxDB.
 - 2026-11-29: `better-sqlite3` bumped to v12, because v11 has no prebuilt binary for Node 24 (it would need Visual Studio to compile). v12 still supports Node 20+, so the Pi is fine.
@@ -117,7 +120,8 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 2 × 10 kΩ, 
 - [ ] **GitHub:** `origin` = https://github.com/Chatchaphon-3/iot_one_billion_project.git. The first commit and Jirayut's changes are on GitHub and merged locally. Pushing the local commits (pin remap, context.md) needs `gh auth login` + `gh auth setup-git`, and the account `Peerav` needs collaborator access.
   - The repo has `http.sslBackend=schannel` set locally, because the network's SSL inspection breaks git's default certificate list.
 - [ ] Confirm the SG90 servo and relay are bought. The diagram still marks them "optional / not available yet", and the servo is the "motor" for rubric item 5.
-- [ ] Wire and test each part following `docs/wiring.md`. Tune `PARKED_CM`, `SMOKE_THRESHOLD`, `LUX_DARK`, `YELLOW_CM` and `RED_CM` on the real model.
+- [ ] Wire and test each part following `docs/wiring.md`. Tune `PARKED_CM`, `LUX_DARK`, `YELLOW_CM` and `RED_CM` on the real model.
+- [ ] Update the sensor-node sketch to read the SW-520D and publish `garage/sensor/tilt` (`{"tilt":0|1}`). The gateway is already listening; without that publish the tilt tile stays `–`.
 - [ ] Install InfluxDB on the Pi, get a Gemini API key, and fill in `gateway/server/.env`.
 - [ ] Rubric 9 evaluation: collect labelled photos (person / car / empty), measure detection accuracy and FPS, and pick success/failure examples for the slides.
 - [ ] Decide the detector for the demo: `yolo11n.pt` at 320 px is the default; try a YOLO `.onnx` export (and `onnxruntime` on the Pi) if FPS is too low. A **toy car** may fall under the confidence threshold because COCO "car" means real cars — lower `--conf` or fine-tune on own photos.

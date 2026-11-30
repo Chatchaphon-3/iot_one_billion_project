@@ -19,7 +19,7 @@ This guide builds the hardware one part at a time. You test each part before mov
 
 - [ ] HC-SR04 ultrasonic (or the 3.3 V **HC-SR04P** variant)
 - [ ] DHT22 (bare 4-pin, or a 3-pin module)
-- [ ] MQ-2 gas/smoke module
+- [ ] SW-520D tilt/vibration switch (module or bare switch)
 - [ ] Water level sensor (analog, `+ / − / S`)
 - [ ] WS2812B RGB LEDs × 3 (or a 3-LED strip piece)
 - [ ] *Optional:* SG90 micro servo
@@ -34,8 +34,7 @@ This guide builds the hardware one part at a time. You test each part before mov
 | 330 Ω resistor | 1 | WS2812B data line |
 | 1 kΩ resistor | 1 | HC-SR04 ECHO divider (top) |
 | 2 kΩ resistor | 1 | HC-SR04 ECHO divider (bottom). Two 1 kΩ in series also work. |
-| 10 kΩ resistor | 2 (+2) | DHT22 pull-up, MQ-2 divider (top). Add 2 more if you build the 20 kΩ from two 10 kΩ. |
-| 20 kΩ resistor | 1 | MQ-2 divider (bottom). Two 10 kΩ in series also work. |
+| 10 kΩ resistor | 1 | DHT22 pull-up (bare 4-pin sensor only). The SW-520D module needs no resistor. |
 | 470–1000 µF electrolytic capacitor, ≥ 10 V | 1–2 | Across 5 V/GND at the LEDs. A second one is optional at the servo. |
 
 > **Short on resistors?** Some resistors can be skipped:
@@ -43,7 +42,7 @@ This guide builds the hardware one part at a time. You test each part before mov
 > - **10 kΩ DHT22 pull-up:** you can skip it on a 3-pin module, which already has one.
 > - **HC-SR04 ECHO:** if you have **only one resistor**, put it **in series on ECHO** (any value from 1 kΩ to 10 kΩ, ECHO → resistor → GPIO7). This is a minimum fallback. It only limits the current into the pin's protection diode, so the 1k/2k divider is still better.
 > - **HC-SR04P / 3.3 V variant:** powered from 3V3, it needs **no resistor at all** on ECHO.
-> - **MQ-2:** the AO divider is still needed on a 5 V module. Without it, AO can go above 3.3 V and readings clip at 4095.
+> - **SW-520D:** no resistor is needed for the module: power it from **3V3** and wire DO straight to GPIO4. A bare 2-leg switch needs one 10 kΩ pull-up from GPIO4 to 3V3 (or the firmware's internal pull-up once it reads the pin digitally).
 
 **Tools:** multimeter, small screwdriver, wire stripper, a glass of water (for the water sensor), and a PC with Arduino IDE / PlatformIO and a serial monitor.
 
@@ -52,11 +51,11 @@ This guide builds the hardware one part at a time. You test each part before mov
 ## 2. Safety notes · ความปลอดภัย
 
 - **Unplug the USB/power before you change any wire.** Check the wiring before you plug it back in.
-- **ESP32-S3 and Pi GPIOs are 3.3 V only.** The S3 is **not 5 V tolerant**, so never put 5 V on a GPIO. This is why the HC-SR04 ECHO and the MQ-2 AO go through voltage dividers.
+- **ESP32-S3 and Pi GPIOs are 3.3 V only.** The S3 is **not 5 V tolerant**, so never put 5 V on a GPIO. This is why the HC-SR04 ECHO goes through a divider, and why the SW-520D module must be powered from 3V3 (its DO then never exceeds 3.3 V).
 - **Do NOT wire 220 V mains. ห้ามต่อไฟบ้าน 220V เด็ดขาด.** The relay in this project switches a **5 V LED strip/lamp** only. Mains wiring can kill you and is not part of this project.
 - **All grounds must be connected together**: ESP32-S3 GND, breadboard GND rails, and the GND of any external 5 V supply. Without a common ground, signals float and parts behave randomly.
 - **Electrolytic capacitors have polarity.** The stripe (−) goes to GND. A reversed capacitor can pop.
-- **The MQ-2 heater gets hot.** Don't touch the mesh while it runs, and keep it away from paper or plastic.
+- **The SW-520D is a mechanical switch:** no heater and no warm-up, but don't drop it or bend the leads.
 - **Don't power the servo from the 3V3 rail**, and preferably not from the ESP32-S3 at all (see step 7).
 - **Shut down the Raspberry Pi** (`sudo shutdown -h now`) and unplug it before you connect anything to its header or camera connector.
 
@@ -72,7 +71,7 @@ The board sits on one breadboard, so only **one row of pins** can be reached. Ev
  3V3        ==  3V3 rail
  3V3            (second 3V3 pin)
  RST            (reset, leave free)
- 4         <-  MQ-2 AO       (via 10k/20k divider)   ADC1_CH3
+ 4         <-  SW-520D DO                            digital
  5         <-  water level S                         ADC1_CH4
  6         ->  HC-SR04 TRIG
  7         <-  HC-SR04 ECHO  (via 1k/2k divider)
@@ -100,15 +99,15 @@ The board sits on one breadboard, so only **one row of pins** can be reached. Ev
 
 | Pins | Problem | In this project |
 |---|---|---|
-| ADC2: GPIO11–20 | `analogRead()` does not work while WiFi is on | Both analog sensors use **ADC1** (GPIO4, GPIO5). GPIO15–18 are ADC2 pins but are used only as **digital** pins, which is fine. |
-| ADC1: GPIO1–10 | none (ADC1 works with WiFi on) | GPIO4/5 are analog inputs. GPIO6/7 are used as digital pins (HC-SR04). GPIO8, 9 and 10 are spare ADC1 pins for future analog sensors. |
+| ADC2: GPIO11–20 | `analogRead()` does not work while WiFi is on | The analog sensor (water level) uses **ADC1** (GPIO5). GPIO4 is a digital input (SW-520D). GPIO15–18 are ADC2 pins but are used only as **digital** pins, which is fine. |
+| ADC1: GPIO1–10 | none (ADC1 works with WiFi on) | GPIO5 is an analog input. GPIO4 is a digital input (SW-520D). GPIO6/7 are used as digital pins (HC-SR04). GPIO8, 9 and 10 are spare ADC1 pins for future analog sensors. |
 | Strapping pins GPIO0, 3, 45, 46 | Their level at reset selects the boot mode. A pulled pin can stop the board from booting or flashing. | Not used. **GPIO3 and GPIO46 are on the left header, so leave them empty.** |
 | GPIO26–32 | Connected to the SPI flash | Not broken out. Never use them. |
 | GPIO33–37 | Used by the **octal PSRAM** on the N16R8 (R8 = 8 MB octal PSRAM) | Not used. 35/36/37 are on the right header, so leave them free. |
 | GPIO19 / GPIO20 | Native USB D− / D+ (the "USB" port) | Not used |
 | GPIO43 / GPIO44 | UART0 TX / RX (the "COM" port and the serial monitor) | Not used |
 | GPIO48 (board v1.0) / GPIO38 (v1.1) | On-board RGB LED | Not used by the firmware. Don't wire anything to it. |
-| All GPIOs | **Not 5 V tolerant** | HC-SR04 ECHO and MQ-2 AO go through dividers. DHT22 and the water sensor run on 3V3. |
+| All GPIOs | **Not 5 V tolerant** | HC-SR04 ECHO goes through a divider. DHT22, the water sensor and the SW-520D run on 3V3. |
 
 ---
 
@@ -137,7 +136,7 @@ If the native USB port doesn't show up for uploading, hold **BOOT**, press **RST
 Flash the sensor-node firmware with nothing connected, then open the serial monitor at **115200 baud**. Every 2 s you should see a line like this:
 
 ```
-[sensor] dist=34.2cm zone=green temp=28.4 hum=61.0 smoke=412 water=95 door=closed | wifi=ok mqtt=ok
+[sensor] dist=34.2cm zone=green temp=28.4 hum=61.0 water=95 door=closed | wifi=ok mqtt=ok
 ```
 
 The values are meaningless until each part is wired. Each "Test it" below tells you which field to watch. `door=` is the servo's commanded position. There is no door sensor in this build. You can also type these commands into the serial monitor to test the actuators: `door open`, `door close`, `light on`, `light off`.
@@ -157,7 +156,7 @@ ESP32-S3 powered by **USB** (either port). Set up the breadboard like this:
 
 3V3, 5V and GND are all on the left header, so the whole build works from that one row of pins.
 
-> **Do NOT power the DHT22 or the water level sensor from 5 V.** Their signal would then go above 3.3 V and can damage GPIO15 / GPIO5. Only the HC-SR04, MQ-2, WS2812B, servo and relay go on the 5V rail, and the HC-SR04 and MQ-2 signals go through dividers.
+> **Do NOT power the DHT22, the water level sensor or the SW-520D module from 5 V.** Their signal would then go above 3.3 V and can damage GPIO15 / GPIO5 / GPIO4. Only the HC-SR04, WS2812B, servo and relay go on the 5V rail, and the HC-SR04 ECHO goes through a divider.
 
 **Extra parts:** none.
 
@@ -218,22 +217,24 @@ Chain order: **LED 0 = green, LED 1 = yellow, LED 2 = red.**
 
 ---
 
-### Step 5 · MQ-2 smoke / gas (analog)
+### Step 5 · SW-520D tilt/vibration switch (digital)
 
-| MQ-2 module pin | Connect to |
+The SW-520D is a ball-type tilt switch: a small metal ball bridges two contacts when the sensor is tilted or shaken. The module version adds a comparator and a sensitivity trimmer; the bare switch is a plain dry contact.
+
+| SW-520D module pin | Connect to |
 |---|---|
-| VCC | **5V rail** (powers the heater) |
+| VCC | **3V3 rail** (not 5 V, so DO stays at 3.3 V) |
 | GND | **GND rail** |
-| AO | **10 kΩ** → node Y → **GPIO4**. Node Y → **20 kΩ** → GND |
-| DO | **not used**, leave unconnected |
+| DO | **GPIO4** (digital input, no divider) |
+| AO | **not used**, leave unconnected (module versions) |
 
-The divider brings 5 V × 20k / (10k + 20k) down to about **3.3 V** max at GPIO4 (ADC1_CH3).
+**Bare 2-pin switch:** one leg → **GPIO4**, the other → **GND**, plus **10 kΩ from GPIO4 to 3V3** (pull-up). Watch out for contact bounce if the firmware counts pulses.
 
-**Extra parts:** 10 kΩ + 20 kΩ (or 10 kΩ + 2 × 10 kΩ in series).
+**Extra parts:** none for the module. A bare switch uses the 10 kΩ pull-up.
 
-**Warm-up:** the heater needs **1–2 minutes** before readings settle. For calibration, ideally run it for **24 hours** first (burn-in).
+**Test it:** once the sensor-node sketch publishes `garage/sensor/tilt`, `tilt` reads `0` while the board sits level and `1` when you tilt or shake the switch. The module's onboard LED should change too; turn its trimmer if it is too sensitive or not sensitive enough.
 
-**Test it:** after warm-up, `smoke` holds a steady baseline (it will not be 0 or 4095). Hold an *unlit* lighter near the sensor and press the gas button for a second. `smoke` should jump up and then fall back.
+> **Sensor-node note.** The sketch in `sensor-node/` was intentionally not changed with the MQ-2 → SW-520D swap. It still does an `analogRead()` on GPIO4 and publishes `garage/sensor/env` with a `smoke` field. The gateway no longer reads that field: it expects `{"tilt":0|1}` on `garage/sensor/tilt`. The firmware must publish that topic before the dashboard tile shows a value.
 
 ---
 
@@ -365,7 +366,7 @@ Use **one** of these.
 | Serial monitor stays empty | The "USB CDC On Boot" setting doesn't match the USB port you plugged into, or the baud rate is wrong | Native **USB** port → CDC On Boot **Enabled**. **COM** port → **Disabled**. Re-upload, set 115200 baud, and press RST. |
 | DHT22 reads `nan` | No pull-up on DATA (bare 4-pin sensor), wrong pin order, loose wire, wrong GPIO, or read faster than every 2 s | Add 10 kΩ DATA → 3V3, check the pinout (pin 1 VCC, 2 DATA, 4 GND), make sure DATA is on GPIO15, and reseat the wires |
 | Ultrasonic always `0` or `999` | No 5 V on VCC, TRIG/ECHO swapped, divider wired wrong (ECHO never reaches GPIO7), missing GND, or nothing within range | Check VCC = 5 V (3V3 for HC-SR04P), TRIG = GPIO6, ECHO → 1 kΩ → GPIO7 with 2 kΩ to GND, and check the common GND. Aim at a flat surface 5–200 cm away. |
-| MQ-2 always `4095` | Divider missing or wrong, so AO above 3.3 V saturates the ADC. DO is wired instead of AO, or the divider's GND end is not connected. | Wire AO → 10 kΩ → GPIO4 with 20 kΩ to GND and measure ≤ 3.3 V at GPIO4. Use AO, not DO. Let it warm up 1–2 min. |
+| SW-520D always `1` (or always `0`) | Module powered from 5 V, DO on the wrong pin, missing common GND, or the trimmer is at one end | Power VCC from 3V3, DO → GPIO4, common GND, and turn the trimmer to the middle; check that the onboard LED changes when you tilt the switch. |
 | WS2812B flicker or wrong colours | Missing common GND, no 330 Ω or capacitor, long data wire at 3.3 V logic, DIN/DOUT reversed, or the colour order setting doesn't match the LEDs (WS2812B is usually GRB) | Keep a common GND, add 330 Ω and 470–1000 µF, keep the data wire on GPIO16 short (or use a 74AHCT125 level shifter), follow the strip arrow, and check the colour-order setting in the firmware |
 | Servo jitter, or the ESP32-S3 resets / prints "Brownout detector was triggered" | The servo current spike pulls the board's 5 V down, or there is no common ground | Power the servo from an external 5 V ≥ 2 A supply, connect its GND to the GND rail, and add 470 µF across the servo power |
 | Board won't boot or flash after wiring | Something is pulling a strapping pin (GPIO0, 3, 45 or 46), or a part is wired to GPIO35–37 (PSRAM) | Keep GPIO3 and GPIO46 on the left header empty. Use only the pins in the sketch above. |

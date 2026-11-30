@@ -17,7 +17,7 @@ npm run simulate              # in a second terminal: fake ESP32 + camera
 
 The simulator loops every ~60 s: the garage is empty, a car drives in, parks, then reverses out. It sends environment readings every 5 s, follows door and light commands, and keeps the garage dark (12 lx) unless the light is on (320 lx). Keys typed in its terminal:
 
-- `s`: smoke spike, which raises a smoke alert and the red banner.
+- `s`: the SW-520D reports tilt/vibration (`tilt` 1 for 3 s), which raises a tilt alert and the red banner.
 - `p`: a person is seen. If anti-theft is armed, this raises an intrusion alert.
 
 The simulator does not produce video, so the camera card shows "ไม่มีภาพจากกล้อง". Start the vision service to get a picture — `python vision.py --camera 0 --model none` needs no torch and is enough to test the video path.
@@ -57,7 +57,7 @@ These credentials are for local development only. On the Pi, use a real password
 
 **How the server uses it** (`src/tsdb.js`):
 
-- Every `garage/sensor/env` message (every 5 s) is written as one point: measurement `garage_env`, tag `node=esp32`, fields `temp`, `hum`, `smoke`, `water`, `lux`. Null fields are skipped.
+- Every `garage/sensor/env` message (every 5 s) is written as one point: measurement `garage_env`, tag `node=esp32`, fields `temp`, `hum`, `tilt`, `water`, `lux`. Null fields are skipped. `tilt` is the last value received on `garage/sensor/tilt` (0 = normal, 1 = tilt/vibration).
 - `GET /api/readings` runs a Flux query that averages into about 120 windows and pivots fields into columns, so the browser gets the same [Reading](#reading) rows either way.
 - SQLite still gets a copy of every reading. If an InfluxDB query fails, the server logs `[tsdb] query, falling back to SQLite` and answers from SQLite. The chart keeps working, so check the server log if you need to know which one answered.
 - Readings only start from when InfluxDB was connected. Older data stays only in SQLite.
@@ -81,6 +81,7 @@ These credentials are for local development only. On the Pi, use a real password
 - All timestamps are **milliseconds since epoch** (`Date.now()`), in local time on display.
 - Every sensor value can be `null` until its first reading arrives. Render `–` in that case.
 - All user-facing text is Thai. Event `message` strings already come in Thai from the server.
+- The SW-520D value is accepted either on `garage/sensor/tilt` (`{"tilt":0|1}`) or as a `tilt` field inside `garage/sensor/env`; the topic is the documented contract.
 - If `DASHBOARD_USER` is set in `.env`, every route (including the page) needs HTTP Basic auth. The browser handles that by itself.
 
 ## Endpoints
@@ -131,7 +132,8 @@ es.addEventListener('event', (e) => upsert(JSON.parse(e.data)));   // one Event
 ```js
 {
   online:   { sensor: true, vision: true },            // ESP32 and camera service connected
-  env:      { temp: 29.4, hum: 61.2, smoke: 420, water: 0, ts: 1764400000000 },
+  env:      { temp: 29.4, hum: 61.2, water: 0, ts: 1764400000000 },
+  tilt:     { value: 0, ts: 1764400000000 },            // SW-520D: 0 = normal, 1 = tilt/vibration
   lux:      12,                                         // BH1750, lux
   distance: { cm: 5.0, zone: 'red', ts: 1764400000000 },// zone: 'green' | 'yellow' | 'red' (same as the LEDs)
   door:     'closed',                                   // 'open' | 'closed' | 'unknown' (before the ESP32 reports)
@@ -140,14 +142,14 @@ es.addEventListener('event', (e) => upsert(JSON.parse(e.data)));   // one Event
   alarm:    { armed: false, alert: false },             // alert = show the red banner
   vision:   { person: false, car: true, fps: 4.1, ts: 1764400000000 },
   parking:  { occupied: true, plate: null, since: 1764399000000, snapshot: '2026-11-29T....jpg', sessionId: 7 },
-  alerts:   { smoke: false, temp: false, water: false } // true while over the threshold
+  alerts:   { tilt: false, temp: false, water: false }  // true while the alert is active
 }
 ```
 
-- `smoke` and `water` are raw ADC values (0–4095), not percentages.
+- `tilt` is digital: `0` (normal) or `1` (tilt/vibration detected), or `null` before the first message. `water` is a raw ADC value (0–4095), not a percentage.
 - Plate reading was removed from `vision.py`, so `parking.plate` (and `session.plate`) is always `null`. The server still has the plate fields in case it comes back; the dashboard doesn't show them.
 - `parking.occupied` switches only after the distance stays under `PARKED_CM` (or over it) for 3 s.
-- The thresholds themselves (`TEMP_HIGH_C`, `SMOKE_THRESHOLD`, ...) are not sent to the browser. Use `alerts.*` to decide what is "bad".
+- The thresholds themselves (`TEMP_HIGH_C`, `WATER_THRESHOLD`, ...) are not sent to the browser. Use `alerts.*` to decide what is "bad". `tilt` has no threshold: any `1` raises it.
 
 ### Event
 
@@ -170,8 +172,10 @@ es.addEventListener('event', (e) => upsert(JSON.parse(e.data)));   // one Event
 | `light` | info | Ceiling light switched on automatically | |
 | `alarm` | info | Anti-theft armed or disarmed | |
 | `intrusion` | critical | Person seen while armed | ✓ + AI |
-| `smoke`, `temp`, `water` | critical | Value went over the threshold | ✓ + AI |
-| `smoke`, `temp`, `water` | info | Value back to normal | |
+| `tilt` | critical | SW-520D reads 1 (tilt/vibration) | ✓ + AI |
+| `tilt` | info | SW-520D back to 0 (normal) | |
+| `temp`, `water` | critical | Value went over the threshold | ✓ + AI |
+| `temp`, `water` | info | Value back to normal | |
 
 The feature-3 door log is the "ประตู" tab on the activity card: it filters the loaded events on `door_open`, `door_close` and `door_cmd` in the browser. The page loads the latest 200 events; the API has no type filter.
 
@@ -186,16 +190,16 @@ The feature-3 door log is the "ประตู" tab on the activity card: it fil
 ### Reading
 
 ```js
-{ ts: 1764400000000, temp: 29.4, hum: 61.2, smoke: 420, water: 0, lux: 12 }
+{ ts: 1764400000000, temp: 29.4, hum: 61.2, tilt: 0, water: 0, lux: 12 }
 ```
 
-Each row is an average over one time bucket (range ÷ 120). Gaps in time mean no data was received.
+Each row is an average over one time bucket (range ÷ 120); `tilt` comes out 0/1 because it is a switch. Gaps in time mean no data was received.
 
 Small differences depending on the source:
 
 | | SQLite | InfluxDB |
 |---|---|---|
-| Rounding | `smoke`, `water` whole numbers, others 1 decimal | all fields 1 decimal (e.g. `smoke: 420.3`) |
+| Rounding | `tilt` 0/1, `water` whole numbers, others 1 decimal | all fields 1 decimal; `tilt` is rounded back to 0/1 (mean ≥ 0.5 → 1) |
 | Missing field | `null` | `null`, or the key is absent |
 
 So check with `v == null` (catches both) and format numbers yourself with `toFixed`.
