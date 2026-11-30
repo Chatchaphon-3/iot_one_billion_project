@@ -8,7 +8,10 @@ const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
  * Returns a short message string, or null when Gemini is not configured / fails.
  */
 export async function analyzeAnomaly({ type, detail, sensors, imagePath }) {
-  if (!config.gemini.apiKey) return null;
+  if (!config.gemini.apiKey) {
+    console.log('[gemini] no GEMINI_API_KEY, skipping analysis');
+    return null;
+  }
 
   const prompt = `คุณคือระบบรักษาความปลอดภัยของโรงจอดรถอัจฉริยะ (Smart Garage)
 เกิดเหตุการณ์ผิดปกติ: ${type} — ${detail}
@@ -35,15 +38,35 @@ ${imagePath ? 'แนบภาพจากกล้องในโรงรถ �
       }),
       signal: AbortSignal.timeout(20000),
     });
+
+    const body = await res.text(); // read once, so the error path can log what Google said
     if (!res.ok) {
-      console.error('[gemini] HTTP', res.status, (await res.text()).slice(0, 300));
+      console.error(`[gemini] HTTP ${res.status} for ${type}: ${body.slice(0, 300)}`);
       return null;
     }
-    const json = await res.json();
-    const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim();
-    return text || null;
+
+    let json;
+    try {
+      json = JSON.parse(body);
+    } catch {
+      console.error(`[gemini] invalid JSON for ${type}: ${body.slice(0, 300)}`);
+      return null;
+    }
+
+    const candidate = json.candidates?.[0];
+    const text = candidate?.content?.parts?.map((p) => p.text || '').join('').trim();
+    if (!text) {
+      // Blocked by a safety filter, or the answer was empty: say why instead of failing silently.
+      const reason = json.promptFeedback?.blockReason || candidate?.finishReason || 'unknown';
+      console.error(`[gemini] empty response for ${type} (${reason}): ${body.slice(0, 300)}`);
+      return null;
+    }
+
+    console.log(`[gemini] ${type} -> ${text}`);
+    return text;
   } catch (err) {
-    console.error('[gemini]', err.message);
+    const why = err.name === 'TimeoutError' ? 'timed out after 20s' : err.message;
+    console.error(`[gemini] request failed for ${type}: ${why}`);
     return null;
   }
 }
