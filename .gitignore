@@ -7,3 +7,4 @@ gateway/vision/eval_out/
 __pycache__/
 .DS_Store
 .pio/
+.env*
