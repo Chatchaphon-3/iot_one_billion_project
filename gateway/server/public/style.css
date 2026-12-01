@@ -167,6 +167,8 @@ main { max-width: 1200px; margin: 0 auto; padding: 0 24px 40px; display: grid; g
 .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
 .tile .label { color: var(--muted); font-size: 13px; }
 .tile .value { font-size: 24px; font-weight: 600; }
+.tile .value.on { color: var(--good); }
+.tile .value.off { color: var(--muted); }
 .tile.alert .value { color: var(--critical); }
 .leds { display: flex; gap: 6px; margin-top: 4px; }
 .leds i { width: 14px; height: 14px; border-radius: 50%; background: var(--led-off); }

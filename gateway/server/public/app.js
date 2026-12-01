@@ -205,6 +205,11 @@ function render(s) {
   $('v-tilt').textContent = s.tilt.value == null ? '–' : s.tilt.value ? 'ตรวจพบ' : 'ปกติ';
   $('v-water').textContent = val(s.env.water, '', 0);
   $('v-lux').textContent = val(s.lux.value, ' lx', 0);
+  // The ceiling light is on when the garage is lit: lux < 10 means it is off.
+  const lightOn = s.lux.value == null ? null : s.lux.value >= 10;
+  $('v-light').textContent = lightOn == null ? '–' : lightOn ? 'เปิด' : 'ปิด';
+  $('v-light').classList.toggle('on', lightOn === true);
+  $('v-light').classList.toggle('off', lightOn === false);
   $('v-door-angle').textContent =
     s.doorTilt.angle == null ? '–' : `${Math.round(s.doorTilt.angle)}° ${s.doorTilt.open ? 'เปิด' : 'ปิด'}`;
   $('v-dist').textContent = val(s.distance.cm, ' cm');
@@ -215,7 +220,6 @@ function render(s) {
   $('leds').className = `leds ${s.distance.zone || ''}`;
 
   // controls
-  $('light-state').textContent = `(ตอนนี้: ${s.light === 'on' ? 'เปิด' : s.light === 'off' ? 'ปิด' : '–'}${s.lux.value != null ? ` · ${Math.round(s.lux.value)} lux` : ''})`;
   for (const b of $('light-mode').children) b.classList.toggle('active', b.dataset.mode === s.lightMode);
   $('armed').checked = s.alarm.armed;
   $('armed-label').textContent = s.alarm.armed ? 'เปิดอยู่' : 'ปิดอยู่';
