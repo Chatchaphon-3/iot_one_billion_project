@@ -39,7 +39,7 @@
 // ===== Auto ceiling light (lux from the BH1750 on the Pi, MQTT garage/gateway/lux) =====
 // In auto mode: ON when darker than LUX_ON, OFF when brighter than LUX_OFF (the gap stops flicker).
 #define LUX_ON      10
-#define LUX_OFF     150
+#define LUX_OFF     10
 
 // ===== Parking zones: distance from car to wall (cm). =====
 //   >= YELLOW_CM or no echo: green | RED_CM..YELLOW_CM: yellow | under RED_CM: red
