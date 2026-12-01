@@ -172,7 +172,7 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
 <div class="diagram-wrap">
 <svg viewBox="0 0 1600 760" role="img" aria-labelledby="dg-title dg-desc" xmlns="http://www.w3.org/2000/svg">
   <title id="dg-title">Smart Garage architecture diagram</title>
-  <desc id="dg-desc">Left: ESP32-S3 N16R8 sensor node with HC-SR04, DHT22, SW-520D and water level sensors, and WS2812B LEDs, SG90 servo and relay actuators, each with its GPIO pin. Door state comes from the servo position. Middle: MQTT uplink and command topics. Right: Raspberry Pi 5 gateway running Mosquitto, vision.py, Express.js, InfluxDB and SQLite, with the MPU-6050 (on the door) and camera attached, Gemini API in the cloud and the dashboard browser.</desc>
+  <desc id="dg-desc">Left: ESP32-S3 N16R8 sensor node with HC-SR04, DHT22, SW-520D and water level sensors, and WS2812B LEDs, SG90 servo and relay actuators, each with its GPIO pin. Door state comes from the servo position. Middle: MQTT uplink and command topics. Right: Raspberry Pi 5 gateway running Mosquitto, vision.py, Express.js, InfluxDB and SQLite, with the MPU-6050 (on the door), BH1750 light sensor and camera attached, Gemini API in the cloud and the dashboard browser.</desc>
   <defs>
     <marker id="ah-up" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="mk-up" d="M0,0 L8,4 L0,8 z"/></marker>
     <marker id="ah-cmd" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="mk-cmd" d="M0,0 L8,4 L0,8 z"/></marker>
@@ -409,8 +409,8 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
   <rect class="svc" x="1020" y="658" width="122" height="72" rx="8"/>
   <text class="t-lbl" x="1030" y="677">InfluxDB 2.x</text>
   <text class="mono" x="1030" y="694">garage_env</text>
-  <text class="t-small" x="1030" y="710">temp · hum · tilt</text>
-  <text class="t-small" x="1030" y="724">water</text>
+  <text class="t-small" x="1030" y="708">temp · hum · tilt</text>
+  <text class="t-small" x="1030" y="721">water · lux</text>
   <rect class="svc" x="1154" y="658" width="122" height="72" rx="8"/>
   <text class="t-lbl" x="1164" y="677">SQLite</text>
   <text class="mono" x="1164" y="694">garage.db</text>
@@ -440,6 +440,16 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
   <text class="t-sub" x="1364" y="262">people / cars in the garage</text>
   <text class="t-sub" x="1364" y="277">ตรวจจับคนและรถในโรงรถ</text>
 
+  <line class="wire-s" x1="1276" y1="332" x2="1350" y2="332"/>
+  <rect class="term" x="1285" y="327" width="10" height="10" rx="2"/>
+  <text class="t-lbl c-sensor" x="1322" y="325" text-anchor="middle">I2C</text>
+  <rect class="card-s" x="1350" y="292" width="234" height="80" rx="8"/>
+  <circle class="badge-s" cx="1372" cy="314" r="13"/><text class="badge-t" x="1372" y="317" text-anchor="middle">IN</text>
+  <text class="t-title" x="1394" y="312">BH1750 (light)</text>
+  <text class="t-sub" x="1394" y="328">ความสว่าง · lux · I2C 0x23</text>
+  <text class="mono pill-ts" x="1364" y="348">SDA → GPIO18 (pin 12)</text>
+  <text class="mono pill-ts" x="1364" y="364">SCL → GPIO17 (pin 11) · bus 3</text>
+
   <!-- Gemini cloud -->
   <line class="net" x1="1278" y1="440" x2="1360" y2="440" marker-start="url(#ah-net)" marker-end="url(#ah-net)"/>
   <text class="t-lbl c-muted" x="1318" y="432" text-anchor="middle">HTTPS</text>
@@ -458,7 +468,7 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
   <text class="t-title c-cloud" x="1364" y="572">Dashboard</text>
   <text class="t-sub" x="1442" y="572">phone / PC browser</text>
   <text class="t-body" x="1364" y="592">live camera · parking photo</text>
-  <text class="t-body" x="1364" y="608">temp · humidity · tilt</text>
+  <text class="t-body" x="1364" y="608">temp · humidity · tilt · lux</text>
   <text class="t-body" x="1364" y="624">live (SSE) + history charts</text>
   <text class="t-body" x="1364" y="640">door open / close buttons</text>
   <text class="t-body" x="1364" y="656">activity log · intrusion alert</text>
@@ -472,8 +482,8 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
     <div class="th">ดูสถานะรถที่จอดใน dashboard ได้: ภาพจากกล้อง, รูปตอนจอด</div>
     <p class="path">Camera → <code>vision.py</code> (YOLO person/car) streams MJPEG to the browser at <code>:8000/stream</code>; Express pulls <code>/snapshot.jpg</code> and saves it in <code>snapshots/</code> when HC-SR04 distance confirms the car is parked → parking session in SQLite → SSE → browser.</p></div>
   <div class="feat"><h3><span class="n">2</span>Garage conditions on the dashboard</h3>
-    <div class="th">เก็บค่าสภาพแวดล้อมในโรงรถแสดงใน dashboard: อุณหภูมิ, ความชื้น, การสั่น/การเอียง</div>
-    <p class="path">DHT22 + SW-520D (+ water level) → <code>garage/sensor/env</code> + <code>garage/sensor/tilt</code> → Express → InfluxDB (<code>garage_env</code>) → live values + history charts. The SW-520D alert goes to the log.</p></div>
+    <div class="th">เก็บค่าสภาพแวดล้อมในโรงรถแสดงใน dashboard: อุณหภูมิ, ความชื้น, การสั่น/การเอียง, ความสว่าง</div>
+    <p class="path">DHT22 + SW-520D (+ water level) → <code>garage/sensor/env</code> + <code>garage/sensor/tilt</code>; BH1750 → <code>garage/gateway/lux</code> → Express → InfluxDB (<code>garage_env</code>) → live values + history charts. The SW-520D alert goes to the log.</p></div>
   <div class="feat"><h3><span class="n">3</span>Anti-theft: camera intrusion alert</h3>
     <div class="th">แจ้งเตือนกันขโมยเปิดปิดโรงรถ</div>
     <p class="path">When ระบบกันขโมย is armed and YOLO sees a person (<code>garage/gateway/vision</code>), Express raises a critical &#8220;ขโมยเข้า&#8221; alert (red dashboard banner), saves a snapshot and has Gemini analyse the frame. Every door open/close from the dashboard is logged in the activity feed.</p></div>
@@ -503,6 +513,7 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
     <tr><td>SG90 micro servo (garage door)</td><td>ESP32-S3 sensor node</td><td class="pin">GPIO17</td><td><span class="chip a">Actuator</span></td><td><span class="chip no">Optional · not available yet</span></td></tr>
     <tr><td>Relay → ceiling light</td><td>ESP32-S3 sensor node</td><td class="pin">GPIO18</td><td><span class="chip a">Actuator</span></td><td><span class="chip no">Optional · not available yet</span></td></tr>
     <tr><td>MPU-6050 accel/gyro on the door (I2C 0x68)</td><td>Raspberry Pi 5 gateway</td><td class="pin">SDA GPIO2 (pin 3), SCL GPIO3 (pin 5), 3.3V pin 1, GND pin 6</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
+    <tr><td>BH1750 light sensor (I2C 0x23)</td><td>Raspberry Pi 5 gateway</td><td class="pin">SDA GPIO18 (pin 12), SCL GPIO17 (pin 11), 3.3V pin 17, GND pin 14 — software I2C bus 3</td><td><span class="chip s">Sensor</span></td><td><span class="chip ok">Core · available</span></td></tr>
     <tr><td>USB webcam / Pi Camera</td><td>Raspberry Pi 5 gateway</td><td class="pin">USB port / CSI connector</td><td><span class="chip s">Sensor (camera)</span></td><td><span class="chip ok">Core · available</span></td></tr>
   </tbody>
 </table>
@@ -513,18 +524,18 @@ footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
 <table>
   <thead><tr><th>Requirement</th><th>How Smart Garage meets it</th></tr></thead>
   <tbody>
-    <tr><td>≥ 5 sensor types</td><td>6 types: ultrasonic HC-SR04, DHT22, SW-520D, water level (ESP32); MPU-6050, camera (Pi)</td></tr>
-    <tr><td>I2C sensor</td><td>MPU-6050 on the Raspberry Pi 5 (SDA GPIO2 / SCL GPIO3, address 0x68)</td></tr>
+    <tr><td>≥ 5 sensor types</td><td>7 types: ultrasonic HC-SR04, DHT22, SW-520D, water level (ESP32); MPU-6050, BH1750, camera (Pi)</td></tr>
+    <tr><td>I2C sensor</td><td>MPU-6050 (0x68) and BH1750 (0x23) on the Raspberry Pi 5</td></tr>
     <tr><td>≥ 2 sensors on the sensor node</td><td>ESP32: HC-SR04, DHT22, SW-520D, water level</td></tr>
-    <tr><td>≥ 2 sensors on the gateway</td><td>Raspberry Pi 5: MPU-6050 + camera</td></tr>
+    <tr><td>≥ 2 sensors on the gateway</td><td>Raspberry Pi 5: MPU-6050, BH1750 + camera</td></tr>
     <tr><td>Actuators (incl. motor)</td><td>WS2812B LEDs, SG90 servo (the motor; recommended so the motor requirement is clearly met), relay &#8594; ceiling light</td></tr>
     <tr><td>Camera</td><td>USB webcam or Pi Camera (CSI) on the Pi</td></tr>
     <tr><td>Image processing / detection</td><td><code>vision.py</code>: OpenCV + YOLO (person / car)</td></tr>
     <tr><td>AI service</td><td>Gemini API: anomaly analysis with a camera frame</td></tr>
     <tr><td>Image output changes system behaviour</td><td>Car → parking log / session + snapshot; person → ceiling light on, intrusion alert &#8220;ขโมยเข้า&#8221; (when armed)</td></tr>
-    <tr><td>MQTT with ≥ 3 topics</td><td>11 topics: 6 × <code>garage/sensor/*</code>, 3 × <code>garage/gateway/*</code>, 2 × <code>garage/cmd/*</code> on Mosquitto :1883</td></tr>
+    <tr><td>MQTT with ≥ 3 topics</td><td>12 topics: 6 × <code>garage/sensor/*</code>, 4 × <code>garage/gateway/*</code>, 2 × <code>garage/cmd/*</code> on Mosquitto :1883</td></tr>
     <tr><td>On-premise server</td><td>Express.js on the Raspberry Pi 5</td></tr>
-    <tr><td>Time-series database</td><td>InfluxDB 2.x, measurement <code>garage_env</code> (temp, hum, tilt, water)</td></tr>
+    <tr><td>Time-series database</td><td>InfluxDB 2.x, measurement <code>garage_env</code> (temp, hum, tilt, water, lux)</td></tr>
     <tr><td>Dashboard: real-time + history</td><td>Live updates over SSE + history charts read from InfluxDB</td></tr>
   </tbody>
 </table>

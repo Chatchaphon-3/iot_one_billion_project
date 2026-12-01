@@ -19,6 +19,7 @@ export const state = {
   online: { sensor: false, vision: false },
   env: { temp: null, hum: null, water: null, ts: null },
   tilt: { value: null, ts: null }, // SW-520D: 0 = normal, 1 = tilt/vibration detected
+  lux: { value: null, ts: null }, // BH1750: illuminance in lux
   doorTilt: { angle: null, gyro: null, open: null, ts: null }, // MPU-6050 on the door leaf
   distance: { cm: null, zone: null, ts: null },
   door: 'unknown', // servo position reported by the sensor node
@@ -69,7 +70,7 @@ function addAnomaly(type, message, detail) {
   analyzeAnomaly({
     type,
     detail,
-    sensors: { env: state.env, tilt: state.tilt, door: state.door, doorTilt: state.doorTilt, vision: state.vision },
+    sensors: { env: state.env, tilt: state.tilt, lux: state.lux, door: state.door, doorTilt: state.doorTilt, vision: state.vision },
     imagePath: ev.snapshot ? path.join(config.dataDir, 'snapshots', ev.snapshot) : null,
   }).then((text) => {
     if (text) bus.emit('event', store.setAiMessage(ev.id, text));
@@ -186,6 +187,15 @@ export function onTilt({ tilt }) {
   emitState();
 }
 
+// BH1750 illuminance from the vision service (I2C on the Pi). Displayed live and
+// stored with the next `garage/sensor/env` reading, like the SW-520D tilt value.
+export function onLux({ lux }) {
+  const value = Number(lux);
+  if (lux == null || !Number.isFinite(value)) return;
+  state.lux = { value, ts: Date.now() };
+  emitState();
+}
+
 export function onEnv(env) {
   updateTilt(env.tilt); // harmless when the field is absent
   state.env = {
@@ -200,6 +210,7 @@ export function onEnv(env) {
     hum: state.env.hum,
     water: state.env.water,
     tilt: state.tilt.value,
+    lux: state.lux.value,
   });
   if (env.temp != null)
     checkThreshold('temp', env.temp > T.tempHigh, `อุณหภูมิสูงผิดปกติ ${env.temp}°C`, 'อุณหภูมิกลับมาปกติ', false);
@@ -223,7 +234,7 @@ function setLight(on) {
 function motion() {
   lastMotionAt = Date.now();
   if (state.lightMode !== 'auto' || state.light === 'on') return;
-  // No light sensor any more (the I2C slot is the door MPU-6050): any motion turns it on.
+  // The BH1750 only reports brightness on the dashboard; any motion turns the light on.
   setLight(true);
   addEvent('light', 'info', 'เปิดไฟเพดานอัตโนมัติ (ตรวจพบคน/รถ)');
 }

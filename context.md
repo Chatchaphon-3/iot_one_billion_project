@@ -39,6 +39,7 @@ Don't use these on the S3: GPIO26–37 (flash + octal PSRAM), 0/3/45/46 (boot st
 | Part | Type | Connection |
 |---|---|---|
 | MPU-6050 (GY-521) on the door leaf | sensor (I2C, 0x68) | SDA pin 3, SCL pin 5, 3V3 pin 1, GND pin 6 |
+| BH1750 light sensor | sensor (I2C, 0x23) | SDA GPIO18 (pin 12), SCL GPIO17 (pin 11), 3V3 pin 17, GND pin 14 — software I2C bus 3 |
 | USB webcam or Pi Camera | sensor | USB / CSI |
 
 Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 1 × 10 kΩ, plus one 470–1000 µF capacitor at the LEDs. The user currently has only **one resistor**: it goes in series on ECHO; the 330 Ω and the DHT pull-up are skipped. The SW-520D replaces the MQ-2 and needs **no divider and no warm-up** (it is a dry-contact switch / 3.3 V module), so the 10k/20k pair is no longer used.
@@ -46,7 +47,7 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 1 × 10 kΩ, 
 ## Software on the Pi
 
 - **Mosquitto**: MQTT broker on port 1883.
-- **`gateway/vision/vision.py`**: camera → YOLO (yolo11n, person/car), served as **FastAPI** on port 8000: `/stream` (MJPEG, the dashboard plays it directly), `/snapshot.jpg` (still for event photos), `/health`. It also reads the MPU-6050 on the door (`garage/gateway/door_angle`); the server flags a break-in when the servo says closed but the door is tilted open. No plate reading, and it writes nothing to disk.
+- **`gateway/vision/vision.py`**: camera → YOLO (yolo11n, person/car), served as **FastAPI** on port 8000: `/stream` (MJPEG, the dashboard plays it directly), `/snapshot.jpg` (still for event photos), `/health`. It also reads the MPU-6050 on the door (`garage/gateway/door_angle`); the server flags a break-in when the servo says closed but the door is tilted open. It reads the BH1750 light sensor on a software I2C bus and publishes `garage/gateway/lux`. No plate reading, and it writes nothing to disk.
 - **`gateway/server/`**: Express (Node 20+), the main server. It runs the automation rules (`src/logic.js`), the live dashboard (`public/`, Server-Sent Events), SQLite (events, parking sessions, settings), InfluxDB 2.x (sensor time series, `src/tsdb.js`, falls back to SQLite if not configured) and Gemini (`src/gemini.js`, Thai anomaly analysis with the snapshot).
 - **`gateway/vision/evaluate.py` + `plate.py`**: offline FPS and plate-OCR accuracy test, left over from the removed plate reader. It needs `pip install easyocr pillow`. For rubric 9 it could be changed to measure person/car detection accuracy instead.
 - **`docs/pi-setup.md`**: step-by-step Raspberry Pi setup (written by Jirayut).
@@ -64,6 +65,7 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 1 × 10 kΩ, 
 | `garage/sensor/status` | ESP32 → server | online/offline (LWT) |
 | `garage/gateway/vision` | vision.py → server | `{person, car, fps}` |
 | `garage/gateway/door_angle` | vision.py → server | MPU-6050 door angle + gyro rate |
+| `garage/gateway/lux` | vision.py → server | `{lux}` from the BH1750 every 2 s |
 | `garage/gateway/status` | vision.py → server | online/offline (LWT) |
 | `garage/cmd/door` | server → ESP32 | open / close |
 | `garage/cmd/light` | server → ESP32 | on / off |
@@ -77,6 +79,7 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 1 × 10 kΩ, 
 - **The smoke sensor is gone.** The MQ-2 was replaced by an **SW-520D tilt/vibration switch** at the user's request (Nov 30). The gateway reads it on `garage/sensor/tilt` as `{tilt: 0|1}` and shows a tile, a `garage_env` history series and a critical alert (red banner + snapshot + Gemini) while it reads 1. The MQ-2 threshold, `SMOKE_THRESHOLD` and the `smoke` column are removed.
 - **The sensor-node sketch was intentionally not edited** in that change: it still reads GPIO4 and publishes the old `garage/sensor/env` payload with a `smoke` field. The gateway ignores that field and waits for `garage/sensor/tilt`, so the firmware has to publish it for the SW-520D tile to show data (tracked in Open items).
 - **Removed the exhaust fan** (crossed out in the original plan).
+- **BH1750 is back (Dec 1)** on the Pi's software I2C bus 3, next to the MPU-6050. It publishes `garage/gateway/lux`; the dashboard shows a ความสว่าง (BH1750) tile, a history chart and a table column. The auto-light rule still turns on for any motion and does not check darkness, because the BH1750 is display-only.
 - **Added InfluxDB** because rubric item 12 asks for a *time-series* DB. SQLite is kept for events and sessions.
 - **The parking LEDs run locally on the ESP32** so they react instantly even when offline. The server decides parked/empty from the distance (under `PARKED_CM` for 3 s).
 - **Licence-plate reading removed** (Jirayut, commit 67e8666): `vision.py` only detects people and cars. The server and dashboard still accept an optional `plate` field, so the ทะเบียน row just shows "–".
@@ -89,14 +92,14 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 1 × 10 kΩ, 
 
 | # | Requirement | Covered by |
 |---|---|---|
-| 1 | ≥ 5 sensor types | ultrasonic, DHT22, SW-520D, water level, MPU-6050, camera (6) |
-| 2 | ≥ 1 I2C | MPU-6050 on the Pi |
-| 3 / 4 | ≥ 2 sensors on the sensor node / ≥ 2 on the gateway | 4 on the ESP32 / MPU-6050 + camera on the Pi |
+| 1 | ≥ 5 sensor types | ultrasonic, DHT22, SW-520D, water level, MPU-6050, BH1750, camera (7) |
+| 2 | ≥ 1 I2C | MPU-6050 and BH1750 on the Pi |
+| 3 / 4 | ≥ 2 sensors on the sensor node / ≥ 2 on the gateway | 4 on the ESP32 / MPU-6050 + BH1750 + camera on the Pi |
 | 5 | ≥ 1 actuator (motor, pump) | SG90 servo (motor), relay, LEDs |
 | 6–7 | camera, CV/object detection, AI service | YOLO person/car detection, Gemini |
 | 8 | image output changes system behaviour | car → parking session + snapshot, person → ceiling light and intrusion alert |
 | 9 | quantitative + qualitative evaluation | FPS is live on the dashboard; accuracy needs a labelled photo set (`evaluate.py` currently scores plates, so adapt it to person/car) |
-| 10 | MQTT, ≥ 3 topics with explained purposes | 11 topics, table above |
+| 10 | MQTT, ≥ 3 topics with explained purposes | 12 topics, table above |
 | 11 | on-prem server | Express on the Pi |
 | 12 | time-series DB | InfluxDB |
 | 13 | dashboard with real-time + history | SSE live tiles + history charts (1 h / 6 h / 24 h) |
@@ -109,6 +112,7 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 1 × 10 kΩ, 
 - 2026-11-29: tested against a **real InfluxDB 2.7 in Docker** (setup in [docs/backend.md](docs/backend.md)): points are written to `garage_env` and `/api/readings` is served from InfluxDB.
 - 2026-11-29: `better-sqlite3` bumped to v12, because v11 has no prebuilt binary for Node 24 (it would need Visual Studio to compile). v12 still supports Node 20+, so the Pi is fine.
 - 2026-11-29: dashboard gained a parking history card (`/api/sessions`), a door/alert filter on the activity list (feature 3 log), a "connection lost" banner, and error toasts when a command fails. API reference for frontend work: [docs/backend.md](docs/backend.md).
+- 2026-12-01: the dashboard shows the BH1750 brightness (tile `ความสว่าง (BH1750)`, history chart, table column). The value is stored in `garage_env` as `lux`; the simulator now publishes it too (12 lx off / ~320 lx on).
 
 **Not tested yet:**
 - The vision stream on real hardware. It was tested on a laptop with a recorded clip and `--model none` (MJPEG at 15 fps, ~0.6 Mbps at 640 px) and the server side was tested against a stand-in vision service: still pulled into memory → parked event → `snapshots/<ts>.jpg` written.

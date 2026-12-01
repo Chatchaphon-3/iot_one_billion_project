@@ -25,7 +25,7 @@ iot/
 | # | Feature | How |
 |---|---------|-----|
 | 1 | See the parked car on the dashboard (live video + photo + parking session) | `vision.py` streams annotated MJPEG to the browser and publishes `{person,car}` on MQTT; when the ultrasonic distance settles below `PARKED_CM` the server pulls the current frame from `vision.py` and saves it in `snapshots/` |
-| 2 | Garage conditions on the dashboard (temperature, humidity, tilt/vibration) | DHT22 + SW-520D → `garage/sensor/env` + `garage/sensor/tilt` → InfluxDB/SQLite → live tiles + history charts |
+| 2 | Garage conditions on the dashboard (temperature, humidity, tilt/vibration, brightness) | DHT22 + SW-520D → `garage/sensor/env` + `garage/sensor/tilt`, BH1750 on the Pi → `garage/gateway/lux` → InfluxDB/SQLite → live tiles + history charts |
 | 3 | Anti-theft alert, garage open/close log | every door open/close is logged in กิจกรรมล่าสุด. If **ระบบกันขโมย** is on and the camera sees a person, the dashboard shows a red alert, a snapshot is saved and Gemini analyses the frame. The MPU-6050 on the door leaf also catches a forced door: servo says `closed` but the door is tilted past `DOOR_OPEN_DEG` → red alert + Gemini (always, armed or not) |
 | 4 | LEDs that help you park without hitting the wall | runs locally on the ESP32: green > 15 cm, yellow 6–15 cm, blinking red < 6 cm (`config.h`) |
 | 5 | Open/close the door from the dashboard | `POST /api/door` → `garage/cmd/door` → SG90 servo |
@@ -43,6 +43,7 @@ iot/
 | `garage/sensor/status` | ESP32 → server | `online` / `offline` (LWT) | node health on the dashboard |
 | `garage/gateway/vision` | vision.py → server | `{"person":false,"car":true,"fps":6.5}` | image-processing results drive parking log, light, anti-theft alert |
 | `garage/gateway/door_angle` | vision.py → server | `{"angle":1.8,"gyro":0.6}` every 1 s and on change | MPU-6050 on the door → forced-door (break-in) detection |
+| `garage/gateway/lux` | vision.py → server | `{"lux":35.2}` every 2 s | BH1750 light sensor → live brightness tile and history chart |
 | `garage/gateway/status` | vision.py → server | `online` / `offline` (LWT) | camera health |
 | `garage/cmd/door` | server → ESP32 | `open` / `close` | servo |
 | `garage/cmd/light` | server → ESP32 | `on` / `off` | relay |
@@ -64,7 +65,7 @@ The simulator does not produce video, so the camera card shows "ไม่มี�
 ```bash
 cd gateway/vision
 python3 -m venv .venv && .venv/bin/pip install fastapi uvicorn opencv-python-headless paho-mqtt
-.venv/bin/python vision.py --camera 0 --model none --no-mpu   # http://localhost:8000
+.venv/bin/python vision.py --camera 0 --model none --no-mpu --no-bh1750   # http://localhost:8000
 ```
 
 ## Live video (vision → browser)

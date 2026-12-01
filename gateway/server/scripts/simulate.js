@@ -22,6 +22,7 @@ const pub = (c, topic, obj, retain = false) =>
 let temp = 29;
 let hum = 62;
 let tilt = 0;
+let lux = 12; // BH1750: the garage is dark unless the ceiling light is on
 let door = 'closed';
 let light = 'off';
 let person = false;
@@ -61,6 +62,13 @@ setInterval(() => {
   // SW-520D tilt/vibration switch, 0 = normal, 1 = tilted/shaken
   pub(sensor, 'garage/sensor/tilt', { tilt });
 }, 5000);
+
+// BH1750 light sensor on the Pi: ~12 lx with the ceiling light off, ~320 lx with it on
+setInterval(() => {
+  const target = light === 'on' ? 320 : 12;
+  lux += (target - lux) * 0.4 + (Math.random() - 0.5) * 4;
+  pub(vision, 'garage/gateway/lux', { lux: +Math.max(0, lux).toFixed(1) });
+}, 2000);
 
 // distance / vision scenario, 500 ms ticks
 const zone = (cm) => (cm > 15 ? 'green' : cm > 6 ? 'yellow' : 'red');

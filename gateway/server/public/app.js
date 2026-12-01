@@ -204,6 +204,7 @@ function render(s) {
   $('v-hum').textContent = val(s.env.hum, '%');
   $('v-tilt').textContent = s.tilt.value == null ? '–' : s.tilt.value ? 'ตรวจพบ' : 'ปกติ';
   $('v-water').textContent = val(s.env.water, '', 0);
+  $('v-lux').textContent = val(s.lux.value, ' lx', 0);
   $('v-door-angle').textContent =
     s.doorTilt.angle == null ? '–' : `${Math.round(s.doorTilt.angle)}° ${s.doorTilt.open ? 'เปิด' : 'ปิด'}`;
   $('v-dist').textContent = val(s.distance.cm, ' cm');
@@ -370,6 +371,7 @@ const SERIES = [
   { key: 'temp', label: 'อุณหภูมิ', unit: '°C', color: '--series-temp', digits: 1 },
   { key: 'hum', label: 'ความชื้น', unit: '%', color: '--series-hum', digits: 1 },
   { key: 'tilt', label: 'การสั่น/การเอียง', unit: '', color: '--series-tilt', digits: 0 },
+  { key: 'lux', label: 'ความสว่าง', unit: ' lx', color: '--series-lux', digits: 0 },
 ];
 const SVG = 'http://www.w3.org/2000/svg';
 const M = { l: 40, r: 44, t: 10, b: 22 };
@@ -514,7 +516,7 @@ function renderTable() {
   const table = $('readings-table');
   table.replaceChildren();
   const head = table.insertRow();
-  for (const h of ['เวลา', 'อุณหภูมิ (°C)', 'ความชื้น (%)', 'การสั่น (SW-520D)', 'ระดับน้ำ']) {
+  for (const h of ['เวลา', 'อุณหภูมิ (°C)', 'ความชื้น (%)', 'การสั่น (SW-520D)', 'ระดับน้ำ', 'ความสว่าง (lx)']) {
     const th = document.createElement('th');
     th.textContent = h;
     head.append(th);
@@ -522,7 +524,7 @@ function renderTable() {
   for (const r of [...readings].reverse()) {
     const row = table.insertRow();
     const tilt = r.tilt == null ? '–' : r.tilt ? 'ตรวจพบ' : 'ปกติ';
-    for (const v of [fmtDateTime(r.ts), r.temp, r.hum, tilt, r.water]) row.insertCell().textContent = v ?? '–';
+    for (const v of [fmtDateTime(r.ts), r.temp, r.hum, tilt, r.water, r.lux]) row.insertCell().textContent = v ?? '–';
   }
 }
 

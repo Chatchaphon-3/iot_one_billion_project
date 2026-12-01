@@ -38,6 +38,7 @@ const handlers = {
   [TOPICS.door]: logic.onDoor,
   [TOPICS.actuators]: logic.onActuators,
   [TOPICS.doorAngle]: logic.onDoorAngle,
+  [TOPICS.lux]: logic.onLux,
   [TOPICS.vision]: logic.onVision,
 };
 

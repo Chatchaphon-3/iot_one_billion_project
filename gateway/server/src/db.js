@@ -12,7 +12,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS readings (
     id INTEGER PRIMARY KEY,
     ts INTEGER NOT NULL,
-    temp REAL, hum REAL, water INTEGER, tilt INTEGER
+    temp REAL, hum REAL, water INTEGER, tilt INTEGER, lux REAL
   );
   CREATE INDEX IF NOT EXISTS idx_readings_ts ON readings(ts);
 
@@ -38,15 +38,15 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 `);
 
-// Older garage.db files have a `smoke` column instead (MQ-2, removed): add `tilt`.
-// The old column is left in place; nothing reads it any more. Same for `lux` (BH1750, removed).
-if (!db.prepare('PRAGMA table_info(readings)').all().some((c) => c.name === 'tilt')) {
-  db.exec('ALTER TABLE readings ADD COLUMN tilt INTEGER');
-}
+// Older garage.db files may miss a column: add the ones added since they were created.
+// Removed columns (`smoke` from the MQ-2) are left in place; nothing reads them any more.
+const readingCols = db.prepare('PRAGMA table_info(readings)').all().map((c) => c.name);
+if (!readingCols.includes('tilt')) db.exec('ALTER TABLE readings ADD COLUMN tilt INTEGER');
+if (!readingCols.includes('lux')) db.exec('ALTER TABLE readings ADD COLUMN lux REAL');
 
 const stmts = {
   insertReading: db.prepare(
-    'INSERT INTO readings (ts, temp, hum, water, tilt) VALUES (@ts, @temp, @hum, @water, @tilt)'
+    'INSERT INTO readings (ts, temp, hum, water, tilt, lux) VALUES (@ts, @temp, @hum, @water, @tilt, @lux)'
   ),
   insertEvent: db.prepare(
     'INSERT INTO events (ts, type, severity, message, snapshot) VALUES (@ts, @type, @severity, @message, @snapshot)'
@@ -102,7 +102,7 @@ export const store = {
       .prepare(
         `SELECT (ts / @bucket) * @bucket AS ts,
                 ROUND(AVG(temp), 1) AS temp, ROUND(AVG(hum), 1) AS hum,
-                ROUND(AVG(tilt)) AS tilt, ROUND(AVG(water)) AS water
+                ROUND(AVG(tilt)) AS tilt, ROUND(AVG(water)) AS water, ROUND(AVG(lux), 1) AS lux
          FROM readings WHERE ts >= @sinceTs
          GROUP BY ts / @bucket ORDER BY ts`
       )

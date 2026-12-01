@@ -7,7 +7,7 @@ import { store } from './db.js';
 const { url, token, org, bucket } = config.influx;
 const enabled = Boolean(url && token);
 const MEASUREMENT = 'garage_env';
-const FIELDS = ['temp', 'hum', 'tilt', 'water'];
+const FIELDS = ['temp', 'hum', 'tilt', 'water', 'lux'];
 
 if (enabled) console.log(`[tsdb] InfluxDB ${url} bucket=${bucket}`);
 else console.log('[tsdb] InfluxDB not configured, history comes from SQLite');
@@ -33,7 +33,7 @@ export async function writeReading(r) {
   }
 }
 
-/** Readings since `sinceTs`, averaged into ~`points` buckets: [{ts, temp, hum, tilt, water}] */
+/** Readings since `sinceTs`, averaged into ~`points` buckets: [{ts, temp, hum, tilt, water, lux}] */
 export async function readingsSince(sinceTs, points = 120) {
   if (!enabled) return store.readingsSince(sinceTs, points);
 

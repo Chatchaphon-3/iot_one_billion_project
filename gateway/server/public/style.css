@@ -18,6 +18,7 @@
   --series-temp: #2a78d6;
   --series-hum: #eb6834;
   --series-tilt: #4a3aa7;
+  --series-lux: #b57f00;
   --led-off: #d9d9d4;
 }
 @media (prefers-color-scheme: dark) {
@@ -37,6 +38,7 @@
     --series-temp: #3987e5;
     --series-hum: #d95926;
     --series-tilt: #9085e9;
+    --series-lux: #e0b84a;
     --led-off: #3a3a36;
   }
 }
@@ -56,6 +58,7 @@
   --series-temp: #3987e5;
   --series-hum: #d95926;
   --series-tilt: #9085e9;
+  --series-lux: #e0b84a;
   --led-off: #3a3a36;
 }
 
@@ -193,7 +196,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 0 24px 40px; display: grid; g
 .charts-card { position: relative; }
 .charts-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .charts-head h2 { margin: 0; }
-.charts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
 .charts.loading { opacity: .5; }
 .chart { margin: 0; }
 .chart figcaption { font-size: 13px; color: var(--text-2); margin-bottom: 4px; }

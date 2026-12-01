@@ -61,6 +61,7 @@ export const TOPICS = {
   actuators: 'garage/sensor/actuators',
   // vision service (Pi) -> server
   doorAngle: 'garage/gateway/door_angle', // MPU-6050 on the door leaf: {angle, gyro}
+  lux: 'garage/gateway/lux', // BH1750 light sensor: {lux}
   vision: 'garage/gateway/vision',
   visionStatus: 'garage/gateway/status',
   // server -> sensor node
