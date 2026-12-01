@@ -10,7 +10,7 @@
 //   DHT GND  -> GND
 //   Bare 4-pin sensor: add a 10k resistor from DATA to 3V3, leave pin 3 empty.
 //   3-pin module on a small PCB: the resistor is already on it.
-//   360 servo signal -> GPIO17 (optional; see the servo commands below)
+//   360 servo signal -> GPIO18 (optional; see the servo commands below)
 
 const int PIN_DHT = 15;
 #define DHT_TYPE DHT11            // change to DHT22 for the white sensor
@@ -18,7 +18,7 @@ const int PIN_DHT = 15;
 DHT dht(PIN_DHT, DHT_TYPE);
 int ok = 0, fail = 0;
 
-const int PIN_SERVO = 17;
+const int PIN_SERVO = 18;
 
 // ================= 360 servo, driven by typed commands =================
 // Servo brown -> GND, red -> 5V, orange (signal) -> PIN_SERVO. If the board resets when

@@ -47,8 +47,8 @@ client.on('message', (topic, buf) => {
   if (topic === TOPICS.sensorStatus || topic === TOPICS.visionStatus) {
     const who = topic === TOPICS.sensorStatus ? 'sensor' : 'vision';
     logic.onStatus(who, text === 'online');
-    // Sensor node rebooted: re-send the light state it has forgotten.
-    if (who === 'sensor' && text === 'online') client.publish(TOPICS.cmdLight, logic.state.light);
+    // Sensor node rebooted: re-send the light mode it has forgotten (on | off | auto).
+    if (who === 'sensor' && text === 'online') client.publish(TOPICS.cmdLight, logic.state.lightMode);
     return;
   }
   const handler = handlers[topic];

@@ -13,14 +13,14 @@
 //                   Only one resistor? Put 1k-10k in series: ECHO -> resistor -> GPIO7.
 //                   HC-SR04P (3.3 V version): VCC on 3V3, ECHO straight to GPIO7, no resistor.
 //
-//   360 servo signal -> GPIO17 (optional; see the servo commands below)
+//   360 servo signal -> GPIO18 (optional; see the servo commands below)
 //   Arduino IDE Serial Monitor: set the line ending to "Newline" so typed commands are sent.
 //
 // Each line shows: raw readings, the median used by the real firmware, and the LED zone.
 
 const int PIN_TRIG = 6;
 const int PIN_ECHO = 7;
-const int PIN_SERVO = 17;
+const int PIN_SERVO = 18;
 
 // Same thresholds as config.h (toy-car scale)
 const float YELLOW_CM = 15;

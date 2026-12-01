@@ -29,7 +29,7 @@ iot/
 | 3 | Anti-theft alert, garage open/close log | every door open/close is logged in กิจกรรมล่าสุด. If **ระบบกันขโมย** is on and the camera sees a person, the dashboard shows a red alert, a snapshot is saved and Gemini analyses the frame. The MPU-6050 on the door leaf also catches a forced door: servo says `closed` but the door is tilted past `DOOR_OPEN_DEG` → red alert + Gemini (always, armed or not) |
 | 4 | LEDs that help you park without hitting the wall | runs locally on the ESP32: green > 15 cm, yellow 6–15 cm, blinking red < 6 cm (`config.h`) |
 | 5 | Open/close the door from the dashboard | `POST /api/door` → `garage/cmd/door` → SG90 servo |
-| 6 | Ceiling light turns on when a person or car comes in | the camera sees a person/car (or the car moves on the ultrasonic) → `garage/cmd/light on`. It turns off after `LIGHT_TIMEOUT_S` without motion |
+| 6 | Ceiling light turns on when the garage gets dark | BH1750 on the Pi → `garage/gateway/lux` → ESP32 decides: below `LUX_ON` → on, above `LUX_OFF` → off. Dashboard sends the mode `on` / `off` / `auto` on `garage/cmd/light` |
 
 ## MQTT topics (rubric 10)
 
@@ -46,7 +46,8 @@ iot/
 | `garage/gateway/lux` | vision.py → server | `{"lux":35.2}` every 2 s | BH1750 light sensor → live brightness tile and history chart |
 | `garage/gateway/status` | vision.py → server | `online` / `offline` (LWT) | camera health |
 | `garage/cmd/door` | server → ESP32 | `open` / `close` | servo |
-| `garage/cmd/light` | server → ESP32 | `on` / `off` | relay |
+| `garage/cmd/light` | server → ESP32 | `on` / `off` / `auto` | light mode (auto = ESP32 follows lux) |
+| `garage/gateway/lux` | Pi → ESP32 + server | `{"lux":35.2}` | BH1750 reading |
 
 ## Try it on a laptop first (no hardware)
 
@@ -130,7 +131,7 @@ Get a Gemini API key at https://aistudio.google.com/apikey. Without one, alerts 
 | `YELLOW_CM`, `RED_CM` | `config.h` | parking LED zones |
 | `PARKED_CM` | `.env` | the car counts as parked when it stays closer than this for 3 s. Must be below the empty-garage distance |
 | `WATER_THRESHOLD`, `TEMP_HIGH_C` | `.env` | dashboard alerts and Gemini analysis. `tilt` has no threshold: any `1` from the SW-520D raises the alert |
-| `LIGHT_TIMEOUT_S` | `.env` | auto ceiling light |
+| `LUX_ON`, `LUX_OFF` | `config.h` | auto ceiling light on the ESP32: on below `LUX_ON`, off above `LUX_OFF` (BH1750 lux from the Pi) |
 | `DOOR_OPEN_DEG`, `DOOR_GRACE_S` | `.env` | forced-door detection (MPU-6050) |
 | `MPU_AXIS`, `MPU_ADDR` | vision env / `--mpu-axis`, `--mpu-addr` | which board axis points down when the door is closed; I2C address |
 | `--imgsz`, `--conf` | `vision.py` | speed vs accuracy on the Pi |

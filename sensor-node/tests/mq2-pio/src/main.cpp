@@ -12,7 +12,7 @@
 //   MQ-2 AO  -> 10k -> GPIO, and GPIO -> 20k -> GND   (two 10k in series also work for the 20k)
 //               (AO can reach 5 V; the divider keeps the pin at or below 3.3 V)
 //   MQ-2 DO  -> not connected
-//   360 servo signal -> GPIO17 (optional; see the servo commands below)
+//   360 servo signal -> GPIO18 (optional; see the servo commands below)
 //
 //   VCC on 3V3 instead: the LED lights but the heater is too weak to sense gas properly.
 //   Use it only to check the wiring; AO then needs no divider (set DIVIDER_FITTED to false).
@@ -32,7 +32,7 @@ const unsigned long WARMUP_MS = 120000;
 
 int baseline = -1;
 
-const int PIN_SERVO = 17;
+const int PIN_SERVO = 18;
 
 // ================= 360 servo, driven by typed commands =================
 // Servo brown -> GND, red -> 5V, orange (signal) -> PIN_SERVO. If the board resets when

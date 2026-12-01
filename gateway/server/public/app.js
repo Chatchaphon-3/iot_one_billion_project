@@ -215,7 +215,7 @@ function render(s) {
   $('leds').className = `leds ${s.distance.zone || ''}`;
 
   // controls
-  $('light-state').textContent = `(ตอนนี้: ${s.light === 'on' ? 'เปิด' : 'ปิด'})`;
+  $('light-state').textContent = `(ตอนนี้: ${s.light === 'on' ? 'เปิด' : s.light === 'off' ? 'ปิด' : '–'}${s.lux.value != null ? ` · ${Math.round(s.lux.value)} lux` : ''})`;
   for (const b of $('light-mode').children) b.classList.toggle('active', b.dataset.mode === s.lightMode);
   $('armed').checked = s.alarm.armed;
   $('armed-label').textContent = s.alarm.armed ? 'เปิดอยู่' : 'ปิดอยู่';

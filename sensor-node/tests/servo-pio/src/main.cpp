@@ -10,7 +10,7 @@
 // Wiring (same pin as sensor-node/config.h):
 //   brown  (GND)    -> GND
 //   red    (V+)     -> 5V   (NOT 3V3)
-//   orange (signal) -> GPIO17
+//   orange (signal) -> GPIO18
 //
 // Commands (type + Enter):
 //   x | 0         stop
@@ -20,7 +20,7 @@
 //   p N           set the stop pulse (us) if it still creeps at "stop" e.g. p 1480
 //   ?             status + help
 
-const int PIN_SERVO = 17;
+const int PIN_SERVO = 18;
 const int SERVO_BITS = 14;
 
 int stopUs = 1500;              // calibrate with "p N" until "x" fully stops it

@@ -23,7 +23,7 @@ export const state = {
   doorTilt: { angle: null, gyro: null, open: null, ts: null }, // MPU-6050 on the door leaf
   distance: { cm: null, zone: null, ts: null },
   door: 'unknown', // servo position reported by the sensor node
-  light: 'off',
+  light: null, // reported by the sensor node (garage/sensor/actuators)
   lightMode: store.getSetting('lightMode', 'auto'), // auto | on | off
   alarm: { armed: store.getSetting('armed', false), alert: false }, // alert = red banner until acknowledged
   ai: { enabled: store.getSetting('aiEnabled', true), configured: Boolean(config.gemini.apiKey) }, // Gemini analysis
@@ -231,37 +231,15 @@ export function onEnv(env) {
 
 // ---------- ceiling light (feature 6) ----------
 
-let lastMotionAt = 0;
-
-function setLight(on) {
-  const next = on ? 'on' : 'off';
-  if (state.light === next) return;
-  state.light = next;
-  publish(TOPICS.cmdLight, next);
-  emitState();
-}
-
-function motion() {
-  lastMotionAt = Date.now();
-  if (state.lightMode !== 'auto' || state.light === 'on') return;
-  // The BH1750 only reports brightness on the dashboard; any motion turns the light on.
-  setLight(true);
-  addEvent('light', 'info', 'เปิดไฟเพดานอัตโนมัติ (ตรวจพบคน/รถ)');
-}
-
+// The ESP32 decides on/off itself (auto mode: LUX_ON / LUX_OFF in sensor-node/config.h).
+// The server only sends the dashboard mode and shows what the node reports.
+// (BH1750 lux for the dashboard tile/history arrives in onLux above.)
 export function setLightMode(mode) {
   state.lightMode = mode;
   store.setSetting('lightMode', mode);
-  if (mode === 'on') setLight(true);
-  if (mode === 'off') setLight(false);
+  publish(TOPICS.cmdLight, mode); // on | off | auto
   emitState();
 }
-
-setInterval(() => {
-  if (state.lightMode === 'auto' && state.light === 'on' && Date.now() - lastMotionAt > T.lightTimeoutMs) {
-    setLight(false);
-  }
-}, 1000);
 
 // ---------- parking (features 1, 4) ----------
 
@@ -278,12 +256,9 @@ function bestPlate() {
 }
 
 let pending = { occupied: null, since: 0 };
-let lastCm = null;
 
 export function onDistance({ cm, zone }) {
   state.distance = { cm, zone, ts: Date.now() };
-  if (lastCm != null && Math.abs(cm - lastCm) > 2 && cm < 200) motion(); // car moving
-  lastCm = cm;
 
   const occupied = cm <= T.parkedCm;
   if (occupied === state.parking.occupied) {
@@ -318,7 +293,6 @@ export function onVision(v) {
   if (v.plate) plateReads.push({ plate: v.plate, conf: v.conf ?? 0.5, ts: Date.now() });
   while (plateReads.length > 50) plateReads.shift();
 
-  if (v.person || v.car) motion();
   if (v.car && !prevVision.car && !state.parking.occupied) addEvent('car_in', 'info', 'รถกำลังเข้าโรงรถ');
   if (v.person && !prevVision.person && state.alarm.armed) intrusion('กล้องตรวจพบบุคคลในโรงรถ');
 
@@ -340,7 +314,14 @@ export function onStatus(who, online) {
 }
 
 export function onActuators(a) {
-  if (a.light) state.light = a.light;
+  if (a.light && a.light !== state.light) {
+    const first = state.light == null;
+    state.light = a.light;
+    if (!first && a.mode === 'auto') {
+      const lux = a.lux != null ? ` ${a.lux} lux` : '';
+      addEvent('light', 'info', a.light === 'on' ? `เปิดไฟเพดานอัตโนมัติ (มืด${lux})` : `ปิดไฟเพดานอัตโนมัติ (สว่าง${lux})`);
+    }
+  }
   emitState();
 }
 

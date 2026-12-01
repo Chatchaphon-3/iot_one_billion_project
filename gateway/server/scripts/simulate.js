@@ -45,7 +45,7 @@ sensor.on('message', (topic, buf) => {
     pub(sensor, 'garage/sensor/door', { state: door }, true);
   }
   if (topic === 'garage/cmd/light') {
-    light = cmd;
+    if (cmd !== 'auto') light = cmd; // auto: the real node follows lux; the sim just keeps the light as is
     pub(sensor, 'garage/sensor/actuators', { light, door }, true);
   }
 });

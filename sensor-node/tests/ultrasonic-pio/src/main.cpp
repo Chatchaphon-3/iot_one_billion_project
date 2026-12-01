@@ -19,7 +19,7 @@
 //   VCC on 3V3  -> ECHO -> 1k -> pin, no 2k (a divider would drop the 3.3 V echo too low to read)
 //   A normal HC-SR04 often stays silent on 3V3; the HC-SR04P / RCWL-1601 works there.
 //
-// 360 servo signal (optional, see the servo commands below): S3 -> GPIO17, DevKit -> D23.
+// 360 servo signal (optional, see the servo commands below): S3 -> GPIO18, DevKit -> D23.
 //
 // Each line shows: raw readings, the median used by the real firmware, and the LED zone.
 
@@ -27,7 +27,7 @@
 const int PIN_TRIG = 6;
 const int PIN_ECHO = 7;
 const char *BOARD = "ESP32-S3";
-const int PIN_SERVO = 17;
+const int PIN_SERVO = 18;
 #else
 const int PIN_TRIG = 18;
 const int PIN_ECHO = 19;

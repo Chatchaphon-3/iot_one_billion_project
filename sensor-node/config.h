@@ -16,7 +16,7 @@
 // GPIO19/20 (native USB), GPIO43/44 (serial/USB-UART).
 //   DHT11    VCC -> 3V3, DATA -> GPIO15 (bare sensor: 10k DATA -> 3V3)
 //   HC-SR04  VCC -> 5V, TRIG -> GPIO6, ECHO -> 1k -> GPIO7, GPIO7 -> 2k -> GND
-//   Servo    (360 continuous) brown -> GND, red -> 5V, orange -> GPIO17
+//   Servo    (360 continuous) brown -> GND, red -> 5V, orange -> GPIO18
 //   SW-520D  module: VCC -> 3V3 (NOT 5V), DO -> GPIO4 | bare switch: GPIO4 + GND (internal pull-up)
 //   Water    + -> 3V3 (NOT 5V), S -> GPIO5
 //   All GNDs joined.
@@ -26,21 +26,25 @@
 #define PIN_ECHO    7    // through the 1k/2k divider
 #define PIN_DHT     15
 #define DHT_TYPE    DHT11
-#define PIN_SERVO   17
+#define PIN_SERVO   18
+//   LEDs     GPIO -> 220R -> LED long leg (+), short leg (-) -> GND
+#define PIN_LED_GREEN   21
+#define PIN_LED_YELLOW  47
+#define PIN_LED_RED     48
 
-// Parking LEDs, each through 220-330 ohm to GND.
-// CHECK THESE: match them to your real wiring (they were not in the GitHub config.h).
-#define PIN_LED_GREEN   16
-#define PIN_LED_YELLOW  18
-#define PIN_LED_RED     8
-
-// Ceiling light, switched by MQTT garage/cmd/light on|off
-#define PIN_LIGHT        14  // LED: GPIO14 -> 220-330 ohm -> LED long leg, short leg -> GND
+//   Light    (ceiling) GPIO14 -> 220R -> LED long leg (+), short leg (-) -> GND, switched by MQTT garage/cmd/light on|off
+#define PIN_LIGHT        16
 #define LIGHT_ACTIVE_LOW 0   // 1 = relay module that switches on when its input is LOW
 
-// ===== Parking zones: distance from car to wall (cm). Scale for a toy car. =====
-#define YELLOW_CM   15   // closer than this -> yellow "getting close"
-#define RED_CM      6    // closer than this -> red "STOP"
+// ===== Auto ceiling light (lux from the BH1750 on the Pi, MQTT garage/gateway/lux) =====
+// In auto mode: ON when darker than LUX_ON, OFF when brighter than LUX_OFF (the gap stops flicker).
+#define LUX_ON      10
+#define LUX_OFF     150
+
+// ===== Parking zones: distance from car to wall (cm). =====
+//   >= YELLOW_CM or no echo: green | RED_CM..YELLOW_CM: yellow | under RED_CM: red
+#define YELLOW_CM   15
+#define RED_CM      6
 
 // ===== SW-520D vibration =====
 #define VIB_THRESHOLD    1      // edges in one second that count as vibration (tilt = 1)

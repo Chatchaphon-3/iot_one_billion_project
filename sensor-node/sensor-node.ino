@@ -5,6 +5,7 @@
 //
 // Sensors:   HC-SR04 ultrasonic, DHT11, SW-520D tilt/vibration switch, water level
 // Actuators: 360 continuous servo garage door (timed moves, soft start/stop), ceiling light (LED/relay)
+//            The light decides itself in auto mode from the lux the Pi sends (LUX_ON / LUX_OFF in config.h).
 //
 // Libraries: PubSubClient (Nick O'Leary), ArduinoJson v7 (Benoit Blanchon),
 //            DHT sensor library + Adafruit Unified Sensor. The servo uses the core's LEDC, no library.
@@ -13,10 +14,11 @@
 //                  garage/sensor/tilt      {"tilt":0|1}               on change + every 5 s
 //                  garage/sensor/distance  {"cm","zone"}              on change / 2 s
 //                  garage/sensor/door      {"state":"open|closed"}    retained, on change
-//                  garage/sensor/actuators {"light":"on|off"}         on change
+//                  garage/sensor/actuators {"light","mode","lux"}     on change
 //                  garage/sensor/status    online | offline (LWT)     retained
 //       subscribe: garage/cmd/door  open | close
-//                  garage/cmd/light  on | off   (the Pi decides from the BH1750 lux)
+//                  garage/cmd/light  on | off | auto   (dashboard light mode)
+//                  garage/gateway/lux  {"lux":35.2}  BH1750 on the Pi, used in auto mode
 //
 // Door state: there is no position sensor, so the node tracks it itself. It assumes the door is
 // CLOSED at power-up. "open" is reported as soon as an open move starts (the door is no longer
@@ -24,7 +26,7 @@
 //
 // Serial commands (115200, type + Enter):
 //   door open | door close   same as the dashboard buttons (o / c for short)
-//   light on | light off     test the ceiling light
+//   light on | light off | light auto   ceiling light mode     lux N   fake a lux reading
 //   d            the door is closed now (after you fix its position by hand)
 //   x | 0        stop the servo          -100..100  run at that speed % (sign = direction)
 //   f N / b N    open / close direction for N ms (to tune DOOR_OPEN_MS / DOOR_CLOSE_MS)
@@ -74,6 +76,9 @@ int tilt = 0;             // 0 = still, 1 = shaken/tilted (held VIB_HOLD_MS)
 int vibThreshold = VIB_THRESHOLD;
 bool vibDebug = false, muted = false;
 bool lightOn = false;     // ceiling light
+enum LightMode { LIGHT_AUTO, LIGHT_ON, LIGHT_OFF };
+LightMode lightMode = LIGHT_AUTO;   // the server re-sends the dashboard mode after each connect
+float lux = NAN;          // last reading from the Pi (NAN = none yet)
 
 unsigned long lastDist = 0, lastDistPub = 0, lastDht = 0, lastEnv = 0, lastVib = 0, lastLog = 0, lastReconnect = 0;
 float lastPubCm = -100;
@@ -109,16 +114,41 @@ void writeLight(bool on) {
   digitalWrite(PIN_LIGHT, on != (bool)LIGHT_ACTIVE_LOW ? HIGH : LOW);
 }
 
+const char *lightModeName[] = {"auto", "on", "off"};
+
 void publishLight() {
   JsonDocument doc;
   doc["light"] = lightOn ? "on" : "off";
+  doc["mode"] = lightModeName[lightMode];
+  if (!isnan(lux)) doc["lux"] = lux;
   publishJson("garage/sensor/actuators", doc);
 }
 
-void lightCommand(bool on) {
+void setLight(bool on, const char *why) {
+  if (on == lightOn) return;
   writeLight(on);
-  Serial.printf("light: %s\n", on ? "ON" : "OFF");
+  Serial.printf("light: %s (%s)\n", on ? "ON" : "OFF", why);
   publishLight();
+}
+
+void autoLight() {                   // auto mode: follow the lux, with a gap so it does not flicker
+  if (lightMode != LIGHT_AUTO || isnan(lux)) return;
+  if (!lightOn && lux < LUX_ON)  setLight(true,  "dark");
+  if (lightOn  && lux > LUX_OFF) setLight(false, "bright");
+}
+
+void setLightMode(LightMode m) {
+  lightMode = m;
+  Serial.printf("light mode: %s\n", lightModeName[m]);
+  if (m == LIGHT_ON)  setLight(true,  "mode on");
+  if (m == LIGHT_OFF) setLight(false, "mode off");
+  autoLight();
+  publishLight();
+}
+
+void onLux(float v) {
+  lux = v;
+  autoLight();
 }
 
 // ================= ultrasonic =================
@@ -300,7 +330,7 @@ void doorCommand(bool open) {
 // ================= commands =================
 void printHelp() {
   Serial.println("Door: door open | door close | o | c | d   Servo: x | -100..100 | f N | b N | p N   "
-                 "Light: light on | light off   Vibration: v | t N   Other: m (mute) | ?");
+                 "Light: light on | light off | light auto | lux N   Vibration: v | t N   Other: m (mute) | ?");
 }
 
 void onMqtt(char *topic, byte *payload, unsigned int len) {
@@ -312,8 +342,12 @@ void onMqtt(char *topic, byte *payload, unsigned int len) {
     if (msg == "open") doorCommand(true);
     else if (msg == "close") doorCommand(false);
   } else if (strcmp(topic, "garage/cmd/light") == 0) {
-    if (msg == "on") lightCommand(true);
-    else if (msg == "off") lightCommand(false);
+    if (msg == "on") setLightMode(LIGHT_ON);
+    else if (msg == "off") setLightMode(LIGHT_OFF);
+    else if (msg == "auto") setLightMode(LIGHT_AUTO);
+  } else if (strcmp(topic, "garage/gateway/lux") == 0) {
+    JsonDocument doc;
+    if (!deserializeJson(doc, msg) && doc["lux"].is<float>()) onLux(doc["lux"].as<float>());
   }
 }
 
@@ -323,8 +357,10 @@ void handleLine(String in) {
   in.toLowerCase();
   if (in == "door open")  { doorCommand(true);  return; }
   if (in == "door close") { doorCommand(false); return; }
-  if (in == "light on")   { lightCommand(true);  return; }
-  if (in == "light off")  { lightCommand(false); return; }
+  if (in == "light on")   { setLightMode(LIGHT_ON);   return; }
+  if (in == "light off")  { setLightMode(LIGHT_OFF);  return; }
+  if (in == "light auto") { setLightMode(LIGHT_AUTO); return; }
+  if (in.startsWith("lux ")) { onLux(in.substring(4).toFloat()); Serial.printf("lux = %.1f\n", lux); return; }
 
   char c = in[0];
   long arg = in.substring(1).toInt();
@@ -377,7 +413,8 @@ void ensureConnected() {
   Serial.printf("[mqtt] connecting to %s:%d ... ", MQTT_HOST, MQTT_PORT);
   if (mqtt.connect("garage-esp32", "garage/sensor/status", 1, true, "offline")) {
     Serial.println("ok");
-    mqtt.subscribe("garage/cmd/light");   // before "online": the server answers that with the light state
+    mqtt.subscribe("garage/cmd/light");   // before "online": the server answers that with the light mode
+    mqtt.subscribe("garage/gateway/lux");
     publishLight();
     mqtt.publish("garage/sensor/status", "online", true);
     mqtt.subscribe("garage/cmd/door");
@@ -482,8 +519,9 @@ void loop() {
       Serial.printf("VIB %3d edges/s  pin %d  total %lu  thr %d  tilt %d\n",
                     vibRate, digitalRead(PIN_VIB), vibPrevTotal, vibThreshold, tilt);
     } else {
-      Serial.printf("[sensor] dist=%.1fcm %s temp=%.1f hum=%.1f water=%d tilt=%d door=%s servo=%d%% | wifi=%s mqtt=%s\n",
+      Serial.printf("[sensor] dist=%.1fcm %s temp=%.1f hum=%.1f water=%d tilt=%d door=%s servo=%d%% light=%s(%s) lux=%.1f | wifi=%s mqtt=%s\n",
                     distanceCm, zone, tempC, humPct, water, tilt, doorName[doorState], speedPct,
+                    lightOn ? "on" : "off", lightModeName[lightMode], lux,
                     WiFi.status() == WL_CONNECTED ? "ok" : "--", mqtt.connected() ? "ok" : "--");
     }
   }

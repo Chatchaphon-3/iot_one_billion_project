@@ -8,12 +8,20 @@
 //   DHT11    VCC -> 3V3, GND -> GND, DATA -> GPIO15 (bare sensor: 10k DATA -> 3V3)
 //   HC-SR04  VCC -> 5V,  GND -> GND, TRIG -> GPIO6,
 //            ECHO -> 1k -> GPIO7, and GPIO7 -> 2k -> GND (5 V echo -> ~3.3 V)
-//   Servo    brown -> GND, red -> 5V, orange (signal) -> GPIO17
+//   Servo    brown -> GND, red -> 5V, orange (signal) -> GPIO18
 //   SW-520D  module: VCC -> 3V3 (NOT 5V), GND -> GND, DO -> GPIO4
 //            bare 2-leg switch: one leg -> GPIO4, other leg -> GND (internal pull-up used)
 //   Water    + -> 3V3 (NOT 5V), - -> GND, S -> GPIO5
+//   LEDs     GPIO21 -> 220R -> green LED (+, long leg)  -> LED (-) -> GND
+//            GPIO47 -> 220R -> yellow LED -> GND
+//            GPIO48 -> 220R -> red LED    -> GND
+//            (NOT GPIO19/20: those are the USB port the Serial Monitor runs on)
 //   All GNDs joined. If the board resets when the servo runs, give the servo its
 //   own 5 V supply and join the GNDs.
+//
+// Parking LEDs (distance updated every 150 ms):
+//   >= 30 cm or no echo  green        20..30 cm  yellow
+//   7..20 cm             yellow blink <= 7 cm    red (STOP)
 //
 // Every second it prints one status line:  distance + zone | temp + humidity | vibration | water | servo
 // SW-520D: a ball switch that opens/closes when shaken or tilted. Every edge on GPIO4 is counted;
@@ -37,15 +45,22 @@
 const int PIN_TRIG  = 6;
 const int PIN_ECHO  = 7;
 const int PIN_DHT   = 15;
-const int PIN_SERVO = 17;
+const int PIN_SERVO = 18;
 const int PIN_VIB   = 4;   // SW-520D
 const int PIN_WATER = 5;
+const int PIN_LED_GREEN  = 21;
+const int PIN_LED_YELLOW = 47;
+const int PIN_LED_RED    = 48;
 #define DHT_TYPE DHT11
 
-// ---------- ultrasonic (same thresholds as config.h) ----------
-const float YELLOW_CM = 15;
-const float RED_CM    = 6;
+// ---------- ultrasonic + parking LEDs ----------
+const float GREEN_CM  = 30;   // at or beyond this: green
+const float YELLOW_CM = 20;   // 20..30: yellow solid
+const float RED_CM    = 7;    // 7..20: yellow blinking, at or under 7: red
 const float NO_ECHO   = 999;
+const unsigned long DIST_EVERY_MS = 150;  // how often the LEDs follow the distance
+const unsigned long BLINK_MS      = 200;  // yellow blink half-period
+float lastCm = NO_ECHO;
 
 // ---------- SW-520D vibration ----------
 int vibThreshold = 1;                   // edges per second that count as vibration
@@ -104,6 +119,49 @@ float readDistance() {               // median of 3 kills single bad echoes
   float b = readOnce(); delay(5);
   float c = readOnce();
   return max(min(a, b), min(max(a, b), c));
+}
+
+// ================= parking LEDs =================
+enum Zone { ZONE_GREEN, ZONE_YELLOW, ZONE_CLOSE, ZONE_RED };
+const char *zoneName[] = {"GREEN", "YELLOW", "CLOSE", "RED"};
+
+Zone zoneFor(float cm) {
+  if (cm >= NO_ECHO || cm >= GREEN_CM) return ZONE_GREEN;  // nothing in range counts as clear
+  if (cm >= YELLOW_CM) return ZONE_YELLOW;
+  if (cm > RED_CM)     return ZONE_CLOSE;
+  return ZONE_RED;
+}
+
+void setLeds(bool g, bool y, bool r) {
+  digitalWrite(PIN_LED_GREEN,  g ? HIGH : LOW);
+  digitalWrite(PIN_LED_YELLOW, y ? HIGH : LOW);
+  digitalWrite(PIN_LED_RED,    r ? HIGH : LOW);
+}
+
+// e.g. "green(21 HIGH) yellow(47 LOW) red(48 LOW)"; yellow shows BLINK in the 7..20 cm zone
+void ledText(Zone z, char *buf, size_t n) {
+  snprintf(buf, n, "green(%d %s) yellow(%d %s) red(%d %s)",
+           PIN_LED_GREEN,  z == ZONE_GREEN ? "HIGH" : "LOW",
+           PIN_LED_YELLOW, z == ZONE_YELLOW ? "HIGH" : z == ZONE_CLOSE ? "BLINK" : "LOW",
+           PIN_LED_RED,    z == ZONE_RED ? "HIGH" : "LOW");
+}
+
+void updateLeds() {                  // call from loop(): no delays inside
+  Zone z = zoneFor(lastCm);
+  bool blinkOn = (millis() / BLINK_MS) % 2;
+  setLeds(z == ZONE_GREEN,
+          z == ZONE_YELLOW || (z == ZONE_CLOSE && blinkOn),
+          z == ZONE_RED);
+
+  static int lastZone = -1;          // print once each time the zone changes
+  if (z != lastZone) {
+    lastZone = z;
+    if (!muted) {
+      char led[64];
+      ledText(z, led, sizeof led);
+      Serial.printf("LED %-6s -> %s\n", zoneName[z], led);
+    }
+  }
 }
 
 // ================= DHT11 =================
@@ -285,6 +343,16 @@ void setup() {
 
   pinMode(PIN_TRIG, OUTPUT);
   pinMode(PIN_ECHO, INPUT);
+  pinMode(PIN_LED_GREEN, OUTPUT);
+  pinMode(PIN_LED_YELLOW, OUTPUT);
+  pinMode(PIN_LED_RED, OUTPUT);
+  Serial.printf("LEDs: green GPIO%d, yellow GPIO%d, red GPIO%d (self-test)\n",
+                PIN_LED_GREEN, PIN_LED_YELLOW, PIN_LED_RED);
+  // wiring check: each LED lights in turn for 0.5 s
+  setLeds(1, 0, 0); Serial.printf("  green(%d HIGH)\n",  PIN_LED_GREEN);  delay(500);
+  setLeds(0, 1, 0); Serial.printf("  yellow(%d HIGH)\n", PIN_LED_YELLOW); delay(500);
+  setLeds(0, 0, 1); Serial.printf("  red(%d HIGH)\n",    PIN_LED_RED);    delay(500);
+  setLeds(0, 0, 0); Serial.println("  all LOW");
   dht.begin();
   analogReadResolution(12);                     // 0..4095, same as the firmware
   analogSetPinAttenuation(PIN_WATER, ADC_11db); // water sensor runs on 3V3, so S stays under that
@@ -305,6 +373,14 @@ void loop() {
   // timed door move: ramp up, run, ramp down, stop
   updateMove();
 
+  // distance every 150 ms so the LEDs react quickly; LEDs (blink) every loop
+  static unsigned long lastDist = 0;
+  if (millis() - lastDist >= DIST_EVERY_MS) {
+    lastDist = millis();
+    lastCm = readDistance();
+  }
+  updateLeds();
+
   // DHT every 2 s
   static unsigned long lastDht = 0;
   if (millis() - lastDht >= 2000) {
@@ -316,7 +392,7 @@ void loop() {
   static unsigned long lastPrint = 0;
   if (millis() - lastPrint >= 1000) {
     lastPrint = millis();
-    float cm = readDistance();
+    float cm = lastCm;
     int vib = readVibration();
     const char *vst = vibStatus(vib);
     int water = readWater();
@@ -329,14 +405,16 @@ void loop() {
 
     char dist[32];
     if (cm >= NO_ECHO) snprintf(dist, sizeof dist, "  -- cm  NO ECHO");
-    else snprintf(dist, sizeof dist, "%5.1f cm  %-6s", cm,
-                  cm <= RED_CM ? "RED" : cm <= YELLOW_CM ? "YELLOW" : "GREEN");
+    else snprintf(dist, sizeof dist, "%5.1f cm  %-6s", cm, zoneName[zoneFor(cm)]);
 
     char th[40];
     if (isnan(tempC)) snprintf(th, sizeof th, "temp --  hum --");
     else snprintf(th, sizeof th, "%4.1f C  %4.1f %%", tempC, humPct);
 
-    Serial.printf("dist %s | %s | vib %3d %-6s | water %4d %-6s | servo %4d %%\n",
-                  dist, th, vib, vst, water, waterStatus(water), speedPct);
+    char led[64];
+    ledText(zoneFor(cm), led, sizeof led);
+
+    Serial.printf("dist %s | %s | vib %3d %-6s | water %4d %-6s | servo %4d %% | %s\n",
+                  dist, th, vib, vst, water, waterStatus(water), speedPct, led);
   }
 }
