@@ -11,6 +11,7 @@ Detection state still goes to MQTT, which stays the control channel:
 
     garage/gateway/vision  {"person":false,"car":true,"fps":6.5}
     garage/gateway/door_angle  {"angle":3.2,"gyro":1.4}   MPU-6050 on the door leaf
+    garage/gateway/lux     {"lux":35.2}   BH1750 light sensor
     garage/gateway/status  online / offline (LWT)
 
 Nothing is written to disk any more: the Express server pulls /snapshot.jpg when it
@@ -20,7 +21,7 @@ Run:  python vision.py --camera 0            (USB webcam)
       python vision.py --camera picam        (Pi Camera via picamera2)
       python vision.py --camera video.mp4    (recorded clip, for testing)
       python vision.py --camera 0 --model none   (no YOLO: stream only, no torch needed)
-      python vision.py --camera 0 --no-mpu       (laptop: no I2C door sensor)
+      python vision.py --camera 0 --no-mpu --no-bh1750   (laptop: no I2C sensors)
 
 Model: `--model` takes any Ultralytics weights or export (yolo11n.pt, yolov8n.pt,
 yolo11n.onnx, ...). `--model none` skips detection entirely.
@@ -66,6 +67,11 @@ def parse_args():
                    help="0x68 (AD0 to GND, default) or 0x69 (AD0 to 3V3)")
     p.add_argument("--mpu-axis", choices="xyz", default=os.getenv("MPU_AXIS", "y"),
                    help="the board axis that points straight down when the door is closed")
+    p.add_argument("--no-bh1750", action="store_true", help="skip the I2C BH1750 light sensor")
+    p.add_argument("--bh1750-bus", type=int, default=int(os.getenv("BH1750_BUS", "3")),
+                   help="I2C bus: 3 = software bus on GPIO17/18 (default), 1 = shared with the MPU-6050")
+    p.add_argument("--bh1750-addr", type=lambda v: int(v, 0), default=int(os.getenv("BH1750_ADDR", "0x23"), 0),
+                   help="0x23 (ADDR empty or GND, default) or 0x5c (ADDR to 3V3)")
     return p.parse_args()
 
 
@@ -196,6 +202,42 @@ def mpu6050_loop(client, stop, addr, axis):
         stop.wait(0.1)
 
 
+# ---------- BH1750 light sensor (I2C, 0x23, SDA=GPIO18 pin 12, SCL=GPIO17 pin 11) ----------
+#
+# GPIO17/18 have no hardware I2C, so this is a software bus made by /boot/firmware/config.txt:
+#   dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=18,i2c_gpio_scl=17
+
+BH1750_POWER_ON, BH1750_CONT_HIRES = 0x01, 0x10  # continuous, 1 lx steps, up to 180 ms per reading
+
+
+def bh1750_loop(client, stop, bus_no, addr):
+    try:
+        from smbus2 import SMBus, i2c_msg
+    except ImportError:
+        print("[bh1750] smbus2 not installed, light sensor disabled")
+        return
+    last_error = None
+    while not stop.is_set():
+        try:
+            with SMBus(bus_no) as bus:
+                bus.write_byte(addr, BH1750_POWER_ON)
+                bus.write_byte(addr, BH1750_CONT_HIRES)
+                stop.wait(0.2)  # the first reading is not ready before this
+                print(f"[bh1750] ready at {addr:#04x} on I2C bus {bus_no}")
+                last_error = None
+                while not stop.is_set():
+                    msg = i2c_msg.read(addr, 2)
+                    bus.i2c_rdwr(msg)
+                    hi, lo = list(msg)
+                    client.publish("garage/gateway/lux", json.dumps({"lux": round(((hi << 8) | lo) / 1.2, 1)}))
+                    stop.wait(2)
+        except OSError as e:  # bus missing or a loose wire: set the sensor up again
+            if str(e) != last_error:
+                last_error = str(e)
+                print(f"[bh1750] no answer at {addr:#04x} on I2C bus {bus_no}, retrying: {e}")
+            stop.wait(5)
+
+
 # ---------- service ----------
 
 class VisionService:
@@ -222,6 +264,9 @@ class VisionService:
         if not self.args.no_mpu:
             threading.Thread(target=mpu6050_loop, daemon=True,
                              args=(self.client, self.stop, self.args.mpu_addr, self.args.mpu_axis)).start()
+        if not self.args.no_bh1750:
+            threading.Thread(target=bh1750_loop, daemon=True,
+                             args=(self.client, self.stop, self.args.bh1750_bus, self.args.bh1750_addr)).start()
         threading.Thread(target=self._loop, daemon=True).start()
 
     def shutdown(self):
