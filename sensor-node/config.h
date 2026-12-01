@@ -28,6 +28,16 @@
 #define DHT_TYPE    DHT11
 #define PIN_SERVO   17
 
+// Parking LEDs, each through 220-330 ohm to GND.
+// CHECK THESE: match them to your real wiring (they were not in the GitHub config.h).
+#define PIN_LED_GREEN   16
+#define PIN_LED_YELLOW  18
+#define PIN_LED_RED     8
+
+// Ceiling light, switched by MQTT garage/cmd/light on|off
+#define PIN_LIGHT        14  // LED: GPIO14 -> 220-330 ohm -> LED long leg, short leg -> GND
+#define LIGHT_ACTIVE_LOW 0   // 1 = relay module that switches on when its input is LOW
+
 // ===== Parking zones: distance from car to wall (cm). Scale for a toy car. =====
 #define YELLOW_CM   15   // closer than this -> yellow "getting close"
 #define RED_CM      6    // closer than this -> red "STOP"

@@ -4,7 +4,7 @@
 // Flash 16MB, PSRAM "OPI PSRAM", USB CDC On Boot "Enabled" (serial on the native USB port).
 //
 // Sensors:   HC-SR04 ultrasonic, DHT11, SW-520D tilt/vibration switch, water level
-// Actuator:  360 continuous servo garage door (timed moves, soft start/stop)
+// Actuators: 360 continuous servo garage door (timed moves, soft start/stop), ceiling light (LED/relay)
 //
 // Libraries: PubSubClient (Nick O'Leary), ArduinoJson v7 (Benoit Blanchon),
 //            DHT sensor library + Adafruit Unified Sensor. The servo uses the core's LEDC, no library.
@@ -13,9 +13,10 @@
 //                  garage/sensor/tilt      {"tilt":0|1}               on change + every 5 s
 //                  garage/sensor/distance  {"cm","zone"}              on change / 2 s
 //                  garage/sensor/door      {"state":"open|closed"}    retained, on change
+//                  garage/sensor/actuators {"light":"on|off"}         on change
 //                  garage/sensor/status    online | offline (LWT)     retained
 //       subscribe: garage/cmd/door  open | close
-//                  (garage/cmd/light is ignored: this build has no relay)
+//                  garage/cmd/light  on | off   (the Pi decides from the BH1750 lux)
 //
 // Door state: there is no position sensor, so the node tracks it itself. It assumes the door is
 // CLOSED at power-up. "open" is reported as soon as an open move starts (the door is no longer
@@ -23,6 +24,7 @@
 //
 // Serial commands (115200, type + Enter):
 //   door open | door close   same as the dashboard buttons (o / c for short)
+//   light on | light off     test the ceiling light
 //   d            the door is closed now (after you fix its position by hand)
 //   x | 0        stop the servo          -100..100  run at that speed % (sign = direction)
 //   f N / b N    open / close direction for N ms (to tune DOOR_OPEN_MS / DOOR_CLOSE_MS)
@@ -34,6 +36,24 @@
 #include <ArduinoJson.h>
 #include <DHT.h>
 #include "config.h"
+
+// ===== Ceiling light (LED or relay). Can be moved to config.h. =====
+#ifndef PIN_LIGHT
+#define PIN_LIGHT 14            // LED: GPIO14 -> 220-330 ohm -> LED long leg, short leg -> GND
+#endif
+#ifndef LIGHT_ACTIVE_LOW
+#define LIGHT_ACTIVE_LOW 0      // 1 = relay module that switches on when its input is LOW
+#endif
+#define LIGHT_NOT(pin) static_assert(PIN_LIGHT != (pin), "PIN_LIGHT is already used by " #pin ": pick a free GPIO")
+LIGHT_NOT(PIN_VIB);
+LIGHT_NOT(PIN_WATER);
+LIGHT_NOT(PIN_TRIG);
+LIGHT_NOT(PIN_ECHO);
+LIGHT_NOT(PIN_DHT);
+LIGHT_NOT(PIN_SERVO);
+LIGHT_NOT(PIN_LED_GREEN);
+LIGHT_NOT(PIN_LED_YELLOW);
+LIGHT_NOT(PIN_LED_RED);
 
 // Declared before any function: the .ino preprocessor puts prototypes right after the includes.
 enum DoorState { DOOR_CLOSED, DOOR_OPEN, DOOR_MOVING_UP, DOOR_MOVING_DOWN };
@@ -53,6 +73,7 @@ int vibRate = 0;          // edges in the last second
 int tilt = 0;             // 0 = still, 1 = shaken/tilted (held VIB_HOLD_MS)
 int vibThreshold = VIB_THRESHOLD;
 bool vibDebug = false, muted = false;
+bool lightOn = false;     // ceiling light
 
 unsigned long lastDist = 0, lastDistPub = 0, lastDht = 0, lastEnv = 0, lastVib = 0, lastLog = 0, lastReconnect = 0;
 float lastPubCm = -100;
@@ -82,6 +103,24 @@ void publishEnv() {
   publishJson("garage/sensor/env", doc);
 }
 
+// ================= ceiling light =================
+void writeLight(bool on) {
+  lightOn = on;
+  digitalWrite(PIN_LIGHT, on != (bool)LIGHT_ACTIVE_LOW ? HIGH : LOW);
+}
+
+void publishLight() {
+  JsonDocument doc;
+  doc["light"] = lightOn ? "on" : "off";
+  publishJson("garage/sensor/actuators", doc);
+}
+
+void lightCommand(bool on) {
+  writeLight(on);
+  Serial.printf("light: %s\n", on ? "ON" : "OFF");
+  publishLight();
+}
+
 // ================= ultrasonic =================
 float readOnce() {
   digitalWrite(PIN_TRIG, LOW);
@@ -98,6 +137,20 @@ float readDistance() {               // median of 3 kills single bad echoes
   float b = readOnce(); delay(5);
   float c = readOnce();
   return max(min(a, b), min(max(a, b), c));
+}
+
+// ================= parking LEDs =================
+void setLeds(bool g, bool y, bool r) {
+  digitalWrite(PIN_LED_GREEN,  g ? HIGH : LOW);
+  digitalWrite(PIN_LED_YELLOW, y ? HIGH : LOW);
+  digitalWrite(PIN_LED_RED,    r ? HIGH : LOW);
+}
+
+void updateZone() {                  // after each distance read: pick the zone and set the LEDs
+  if (distanceCm >= YELLOW_CM)  zone = "green";   // NO_ECHO (999) lands here too
+  else if (distanceCm >= RED_CM) zone = "yellow";
+  else                          zone = "red";
+  setLeds(!strcmp(zone, "green"), !strcmp(zone, "yellow"), !strcmp(zone, "red"));
 }
 
 // ================= DHT11 =================
@@ -148,6 +201,14 @@ int readWater() {                    // average 16 samples, 0..4095
 
 // ================= 360 servo door =================
 const int SERVO_BITS = 14;
+#if ESP_ARDUINO_VERSION_MAJOR < 3    // older core (PlatformIO espressif32 6.x): PWM uses channels, not pins
+bool ledcAttach(uint8_t pin, uint32_t freq, uint8_t bits) {
+  bool ok = ledcSetup(0, freq, bits) > 0;
+  ledcAttachPin(pin, 0);
+  return ok;
+}
+#define ledcWrite(pin, duty) ledcWrite(0, duty)
+#endif
 int stopUs = SERVO_STOP_US;
 int speedPct = 0;
 int moveTarget = 0;                  // % at full speed, signed (servo terms)
@@ -239,7 +300,7 @@ void doorCommand(bool open) {
 // ================= commands =================
 void printHelp() {
   Serial.println("Door: door open | door close | o | c | d   Servo: x | -100..100 | f N | b N | p N   "
-                 "Vibration: v | t N   Other: m (mute) | ?");
+                 "Light: light on | light off   Vibration: v | t N   Other: m (mute) | ?");
 }
 
 void onMqtt(char *topic, byte *payload, unsigned int len) {
@@ -250,6 +311,9 @@ void onMqtt(char *topic, byte *payload, unsigned int len) {
   if (strcmp(topic, "garage/cmd/door") == 0) {
     if (msg == "open") doorCommand(true);
     else if (msg == "close") doorCommand(false);
+  } else if (strcmp(topic, "garage/cmd/light") == 0) {
+    if (msg == "on") lightCommand(true);
+    else if (msg == "off") lightCommand(false);
   }
 }
 
@@ -259,6 +323,8 @@ void handleLine(String in) {
   in.toLowerCase();
   if (in == "door open")  { doorCommand(true);  return; }
   if (in == "door close") { doorCommand(false); return; }
+  if (in == "light on")   { lightCommand(true);  return; }
+  if (in == "light off")  { lightCommand(false); return; }
 
   char c = in[0];
   long arg = in.substring(1).toInt();
@@ -311,6 +377,8 @@ void ensureConnected() {
   Serial.printf("[mqtt] connecting to %s:%d ... ", MQTT_HOST, MQTT_PORT);
   if (mqtt.connect("garage-esp32", "garage/sensor/status", 1, true, "offline")) {
     Serial.println("ok");
+    mqtt.subscribe("garage/cmd/light");   // before "online": the server answers that with the light state
+    publishLight();
     mqtt.publish("garage/sensor/status", "online", true);
     mqtt.subscribe("garage/cmd/door");
     publishDoor();
@@ -323,6 +391,8 @@ void ensureConnected() {
 
 // ================= main =================
 void setup() {
+  pinMode(PIN_LIGHT, OUTPUT);
+  writeLight(false);                 // light off at boot
   Serial.begin(115200);
   delay(1500);                       // give the USB serial port time to come up
   Serial.println("\n=== Smart Garage sensor node ===");
@@ -331,6 +401,13 @@ void setup() {
 
   pinMode(PIN_TRIG, OUTPUT);
   pinMode(PIN_ECHO, INPUT);
+  pinMode(PIN_LED_GREEN, OUTPUT);
+  pinMode(PIN_LED_YELLOW, OUTPUT);
+  pinMode(PIN_LED_RED, OUTPUT);
+  setLeds(1, 0, 0); delay(300);      // wiring check: each LED lights in turn at boot
+  setLeds(0, 1, 0); delay(300);
+  setLeds(0, 0, 1); delay(300);
+  setLeds(0, 0, 0);
   dht.begin();
   analogReadResolution(12);                     // 0..4095, same scale as WATER_THRESHOLD on the server
   analogSetPinAttenuation(PIN_WATER, ADC_11db); // water sensor runs on 3V3
@@ -367,7 +444,7 @@ void loop() {
   if (now - lastDist >= 150) {
     lastDist = now;
     distanceCm = readDistance();
-    zone = distanceCm <= RED_CM ? "red" : distanceCm <= YELLOW_CM ? "yellow" : "green";
+    updateZone();
     bool changed = fabs(distanceCm - lastPubCm) >= 1.0 || strcmp(zone, lastPubZone) != 0;
     if (mqtt.connected() && (changed || now - lastDistPub >= 2000)) {
       JsonDocument doc;
