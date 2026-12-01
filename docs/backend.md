@@ -110,6 +110,7 @@ They don't return the new state: the change arrives through the SSE stream, usua
 | `/api/light` | `{ "mode": "auto" \| "on" \| "off" }` | Ceiling light mode. Saved across restarts. |
 | `/api/alarm/arm` | `{ "armed": true \| false }` | Turns anti-theft on or off. Saved across restarts. Disarming also clears the banner. |
 | `/api/alarm/ack` | `{}` | Clears the red banner ("รับทราบ"). Doesn't disarm. |
+| `/api/ai` | `{ "enabled": true \| false }` | Turns the Gemini anomaly analysis on or off. Saved across restarts; when off, alerts still fire but no request goes to Gemini. |
 
 ## Live updates (SSE)
 
@@ -141,6 +142,7 @@ es.addEventListener('event', (e) => upsert(JSON.parse(e.data)));   // one Event
   light:    'off',                                      // actual ceiling light: 'on' | 'off'
   lightMode:'auto',                                     // 'auto' | 'on' | 'off'
   alarm:    { armed: false, alert: false },             // alert = show the red banner
+  ai:       { enabled: true, configured: true },        // Gemini analysis on/off; configured = GEMINI_API_KEY set
   vision:   { person: false, car: true, fps: 4.1, ts: 1764400000000 },
   parking:  { occupied: true, plate: null, since: 1764399000000, snapshot: '2026-11-29T....jpg', sessionId: 7 },
   alerts:   { tilt: false, temp: false, water: false, door: false }  // true while active; door = forced open while servo says closed
@@ -172,6 +174,7 @@ es.addEventListener('event', (e) => upsert(JSON.parse(e.data)));   // one Event
 | `left` | info | The car left (closes the session) | |
 | `light` | info | Ceiling light switched on automatically | |
 | `alarm` | info | Anti-theft armed or disarmed | |
+| `ai` | info | Gemini analysis turned on or off | |
 | `intrusion` | critical | Person seen while armed | ✓ + AI |
 | `tilt` | critical | SW-520D reads 1 (tilt/vibration) | ✓ + AI |
 | `tilt` | info | SW-520D back to 0 (normal) | |

@@ -185,6 +185,7 @@ The live FPS on the Pi is also shown on the dashboard (กล้อง pill) and
 | POST | `/api/light` | `{"mode":"auto"\|"on"\|"off"}` |
 | POST | `/api/alarm/arm` | `{"armed":true}` |
 | POST | `/api/alarm/ack` | (clears the red alert banner) |
+| POST | `/api/ai` | `{"enabled":false}` (stop sending requests to Gemini) |
 
 Set `DASHBOARD_USER` / `DASHBOARD_PASS` in `.env` to put the dashboard behind a password.
 
@@ -199,3 +200,9 @@ The button is opt-in because browsers block audio until the page has been clicke
 in `localStorage` (`garage-sound`). Alerts are throttled to one tone per 1.2 s, so a burst of events does not turn
 into a machine gun. Nothing changes on the server side: the beep is decided in `public/app.js` from the
 `event`/`state` SSE messages.
+
+### AI analysis (Gemini)
+
+The **ผู้ช่วย AI (Gemini)** card in the controls row switches the anomaly analysis on and off. Turning it off
+stops all requests to the Gemini API (`POST /api/ai` → `settings.aiEnabled` in SQLite): alerts, snapshots and the
+red banner still work, they just keep the template message and no `ai_message`. The choice survives a restart.

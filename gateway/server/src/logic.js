@@ -26,6 +26,7 @@ export const state = {
   light: 'off',
   lightMode: store.getSetting('lightMode', 'auto'), // auto | on | off
   alarm: { armed: store.getSetting('armed', false), alert: false }, // alert = red banner until acknowledged
+  ai: { enabled: store.getSetting('aiEnabled', true), configured: Boolean(config.gemini.apiKey) }, // Gemini analysis
   vision: { person: false, car: false, plate: null, conf: null, ts: null },
   parking: { occupied: false, plate: null, since: null, snapshot: null, sessionId: null },
   alerts: { tilt: false, temp: false, water: false, door: false }, // door = forced open while the servo says closed
@@ -64,6 +65,7 @@ const lastAi = new Map();
 /** Event + background Gemini analysis that is attached to the event when it returns. */
 function addAnomaly(type, message, detail) {
   const ev = addEvent(type, 'critical', message, { withSnapshot: true });
+  if (!state.ai.enabled) return; // AI analysis turned off from the dashboard: keep the alert only
   const now = Date.now();
   if (now - (lastAi.get(type) || 0) < AI_COOLDOWN_MS) return;
   lastAi.set(type, now);
@@ -89,6 +91,14 @@ export function setArmed(armed) {
   store.setSetting('armed', armed);
   if (!armed && state.alarm.alert) setAlert(false);
   addEvent('alarm', 'info', armed ? 'เปิดระบบกันขโมย' : 'ปิดระบบกันขโมย');
+  emitState();
+}
+
+// Gemini analysis can be turned off (e.g. to stop API requests); alerts still fire.
+export function setAiEnabled(enabled) {
+  state.ai.enabled = enabled;
+  store.setSetting('aiEnabled', enabled);
+  addEvent('ai', 'info', enabled ? 'เปิดการวิเคราะห์ด้วย AI (Gemini)' : 'ปิดการวิเคราะห์ด้วย AI (Gemini)');
   emitState();
 }
 

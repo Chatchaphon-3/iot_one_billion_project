@@ -219,6 +219,8 @@ function render(s) {
   for (const b of $('light-mode').children) b.classList.toggle('active', b.dataset.mode === s.lightMode);
   $('armed').checked = s.alarm.armed;
   $('armed-label').textContent = s.alarm.armed ? 'เปิดอยู่' : 'ปิดอยู่';
+  $('ai-enabled').checked = s.ai.enabled;
+  $('ai-label').textContent = s.ai.enabled ? 'เปิดอยู่' : 'ปิดอยู่';
 }
 
 // ---------- events ----------
@@ -362,6 +364,10 @@ $('btn-ack').onclick = (e) => command(e.currentTarget, '/api/alarm/ack', {});
 $('armed').onchange = async (e) => {
   const box = e.currentTarget;
   if (!(await command(box, '/api/alarm/arm', { armed: box.checked }))) box.checked = !box.checked;
+};
+$('ai-enabled').onchange = async (e) => {
+  const box = e.currentTarget;
+  if (!(await command(box, '/api/ai', { enabled: box.checked }))) box.checked = !box.checked;
 };
 for (const b of $('light-mode').children) b.onclick = () => command(b, '/api/light', { mode: b.dataset.mode });
 

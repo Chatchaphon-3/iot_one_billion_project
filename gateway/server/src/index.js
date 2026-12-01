@@ -126,6 +126,11 @@ app.post('/api/alarm/ack', (req, res) => {
   res.json({ ok: true });
 });
 
+app.post('/api/ai', (req, res) => {
+  logic.setAiEnabled(Boolean(req.body?.enabled));
+  res.json({ ok: true });
+});
+
 // Server-Sent Events: live state + new/updated events
 const clients = new Set();
 app.get('/api/stream', (req, res) => {
