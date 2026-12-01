@@ -43,11 +43,10 @@ iot/
 | `garage/sensor/status` | ESP32 → server | `online` / `offline` (LWT) | node health on the dashboard |
 | `garage/gateway/vision` | vision.py → server | `{"person":false,"car":true,"fps":6.5}` | image-processing results drive parking log, light, anti-theft alert |
 | `garage/gateway/door_angle` | vision.py → server | `{"angle":1.8,"gyro":0.6}` every 1 s and on change | MPU-6050 on the door → forced-door (break-in) detection |
-| `garage/gateway/lux` | vision.py → server | `{"lux":35.2}` every 2 s | BH1750 light sensor → live brightness tile and history chart |
+| `garage/gateway/lux` | vision.py → ESP32 + server | `{"lux":35.2}` every 2 s | BH1750 light sensor → ESP32 auto ceiling light, dashboard brightness tile and history chart |
 | `garage/gateway/status` | vision.py → server | `online` / `offline` (LWT) | camera health |
 | `garage/cmd/door` | server → ESP32 | `open` / `close` | servo |
 | `garage/cmd/light` | server → ESP32 | `on` / `off` / `auto` | light mode (auto = ESP32 follows lux) |
-| `garage/gateway/lux` | Pi → ESP32 + server | `{"lux":35.2}` | BH1750 reading |
 
 ## Try it on a laptop first (no hardware)
 
