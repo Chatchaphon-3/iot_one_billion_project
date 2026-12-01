@@ -186,3 +186,15 @@ The live FPS on the Pi is also shown on the dashboard (กล้อง pill) and
 | POST | `/api/alarm/ack` | (clears the red alert banner) |
 
 Set `DASHBOARD_USER` / `DASHBOARD_PASS` in `.env` to put the dashboard behind a password.
+
+### Alert sound
+
+The **เสียงแจ้งเตือน** card in the controls row has a **เปิดเสียง** button. Once it is on, every new alert
+(any `critical` event: intrusion, forced door, tilt/vibration, temperature, ...) plays a short "ตื้ด" in the
+browser, and pressing the button while an alert is already up plays a confirmation tone. The sound is synthesised
+with the Web Audio API, so there is no audio file to serve.
+
+The button is opt-in because browsers block audio until the page has been clicked, and the choice is remembered
+in `localStorage` (`garage-sound`). Alerts are throttled to one tone per 1.2 s, so a burst of events does not turn
+into a machine gun. Nothing changes on the server side: the beep is decided in `public/app.js` from the
+`event`/`state` SSE messages.

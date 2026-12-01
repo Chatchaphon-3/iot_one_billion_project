@@ -49,6 +49,112 @@ async function command(control, path, body) {
 let state = null;
 let sessionKey = null;
 
+// ---------- alert sound ----------
+// Browsers do not allow audio before the user interacts with the page, so the
+// alarm sound is opt-in: "เปิดเสียง" creates/resumes the AudioContext and the
+// choice is remembered. The tone is synthesised with Web Audio (no audio file).
+
+const SOUND_PREF = 'garage-sound';
+const BEEP_MIN_GAP_MS = 1200; // a burst of alerts must not turn into a machine gun
+
+let audioCtx = null;
+let soundOn = readSoundPref();
+let lastBeepAt = 0;
+let alertWasOn = false;
+
+function readSoundPref() {
+  try {
+    return localStorage.getItem(SOUND_PREF) === 'on';
+  } catch {
+    return false;
+  }
+}
+
+function saveSoundPref(on) {
+  try {
+    localStorage.setItem(SOUND_PREF, on ? 'on' : 'off');
+  } catch {
+    /* private mode: the sound still works for this page view */
+  }
+}
+
+function audio() {
+  if (!audioCtx) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    audioCtx = new Ctx();
+  }
+  return audioCtx;
+}
+
+/** Resumes a suspended context (browsers start it suspended) and reports whether it can play. */
+async function ensureRunning() {
+  const ctx = audio();
+  if (!ctx) return false;
+  if (ctx.state === 'suspended') {
+    try {
+      await ctx.resume();
+    } catch {
+      /* still blocked: nothing to do until the next user gesture */
+    }
+  }
+  return ctx.state === 'running';
+}
+
+/** "ตื้ด": one short square-wave tone with a click-free envelope. */
+function beep() {
+  const ctx = audioCtx;
+  if (!ctx || ctx.state !== 'running') return;
+  const t = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'square';
+  osc.frequency.setValueAtTime(1046, t); // C6 — cuts through room noise
+  gain.gain.setValueAtTime(0.0001, t);
+  gain.gain.exponentialRampToValueAtTime(0.22, t + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(t);
+  osc.stop(t + 0.24);
+}
+
+function alertBeep({ force = false } = {}) {
+  if (!soundOn) return;
+  const now = Date.now();
+  if (!force && now - lastBeepAt < BEEP_MIN_GAP_MS) return;
+  lastBeepAt = now;
+  beep();
+}
+
+function setSound(on, { save = true, unlock = false } = {}) {
+  soundOn = on;
+  if (save) saveSoundPref(on);
+  const btn = $('btn-sound');
+  btn.classList.toggle('on', on);
+  btn.textContent = on ? '🔇 ปิดเสียง' : '🔊 เปิดเสียง';
+  btn.title = on ? 'ปิดเสียงแจ้งเตือน' : 'เล่นเสียง ตื้ด เมื่อมีแจ้งเตือน';
+  $('sound-state').textContent = on ? 'เปิดอยู่' : 'ปิดอยู่';
+  if (on && unlock) {
+    ensureRunning().then((ok) => {
+      if (ok && state?.alarm?.alert) alertBeep({ force: true }); // instant confirmation while an alert is up
+    });
+  }
+}
+
+$('btn-sound').onclick = () => setSound(!soundOn, { unlock: true });
+setSound(soundOn, { save: false }); // restore the remembered state; the gesture below unlocks audio
+
+// A remembered preference still needs one gesture before the browser lets audio start.
+const unlockSound = () => {
+  if (!soundOn) return;
+  ensureRunning().then((ok) => {
+    if (ok && state?.alarm?.alert) alertBeep({ force: true }); // the alert may have arrived while audio was blocked
+  });
+};
+document.addEventListener('pointerdown', unlockSound, { once: true });
+document.addEventListener('keydown', unlockSound, { once: true });
+
 // ---------- live state ----------
 
 function setPill(id, level, text) {
@@ -59,6 +165,12 @@ function setPill(id, level, text) {
 
 function render(s) {
   state = s;
+  // A new alert (red banner) gets a "ตื้ด". The event listener below covers the
+  // message arriving first; alertBeep() throttles so the pair makes one sound.
+  const alertOn = Boolean(s.alarm.alert);
+  if (alertOn && !alertWasOn) alertBeep();
+  alertWasOn = alertOn;
+
   const doorOpen = s.door === 'open';
   setPill('pill-door', doorOpen ? 'warning' : s.door === 'closed' ? 'good' : '', `สถานะโรงรถ: ${doorOpen ? 'เปิด' : s.door === 'closed' ? 'ปิด' : '–'}`);
   setPill('pill-temp', s.alerts.temp ? 'critical' : s.env.temp != null ? 'good' : '', `อุณหภูมิ: ${s.alerts.temp ? 'สูง' : s.env.temp != null ? 'ปกติ' : '–'}`);
@@ -455,7 +567,11 @@ const loadEvents = async () => addEvents(await api(`/api/events?limit=${MAX_EVEN
 
   const es = new EventSource('/api/stream');
   es.addEventListener('state', (e) => render(JSON.parse(e.data)));
-  es.addEventListener('event', (e) => addEvents([JSON.parse(e.data)]));
+  es.addEventListener('event', (e) => {
+    const ev = JSON.parse(e.data);
+    addEvents([ev]);
+    if (ev.severity === 'critical') alertBeep();
+  });
 
   // The browser reconnects by itself. Events sent while we were away are not replayed: fetch them.
   let lost = false;

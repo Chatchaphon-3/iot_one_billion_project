@@ -82,6 +82,7 @@ Parts list for the resistors: 1 × 330 Ω, 1 × 1 kΩ, 1 × 2 kΩ, 1 × 10 kΩ, 
 - **Licence-plate reading removed** (Jirayut, commit 67e8666): `vision.py` only detects people and cars. The server and dashboard still accept an optional `plate` field, so the ทะเบียน row just shows "–".
 - **Gemini model** comes from `GEMINI_MODEL` in `.env` (default `gemini-3.8-flash`). Without a key, alerts still work with template messages.
 - **The dashboard UI is in Thai**, to match the mockup.
+- **Dashboard alert sound** (Nov 30): the controls row has a **เสียงแจ้งเตือน → เปิดเสียง** button. When it is on, a new `critical` event plays a short Web Audio "ตื้ด" (no audio file, no server change); the preference is remembered in `localStorage`. It is opt-in because browsers block audio until a click.
 - **Video is streamed, not shared through a file** (decision after the plate removal): the vision service owns the camera and serves annotated MJPEG on `:8000`; the browser opens that URL directly, so Express is not in the video path. For photos the server polls `VISION_URL/snapshot.jpg` once a second into memory and copies that buffer into `data/snapshots/` when an event needs one. The old `gateway/data/latest.jpg` handoff is gone. `GET /camera/latest.jpg` still exists as the dashboard's fallback (last still in memory).
 
 ## Rubric coverage
